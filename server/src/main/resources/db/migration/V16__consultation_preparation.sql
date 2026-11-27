@@ -1,0 +1,20 @@
+CREATE TABLE consultation_preparation (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  report_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  report_version VARCHAR(64) NOT NULL,
+  measurement_context VARCHAR(16) NOT NULL,
+  comparable BOOLEAN NOT NULL,
+  focus VARCHAR(24),
+  state VARCHAR(24) NOT NULL DEFAULT 'AWAITING_INPUT',
+  paused BOOLEAN NOT NULL DEFAULT FALSE,
+  revision INT NOT NULL DEFAULT 1,
+  attempts INT NOT NULL DEFAULT 0,
+  deadline DATETIME(6),
+  result_json JSON,
+  active_report_id BIGINT GENERATED ALWAYS AS (CASE WHEN state <> 'CANCELLED' THEN report_id ELSE NULL END) STORED,
+  UNIQUE KEY uq_preparation_active_report (active_report_id),
+  KEY idx_preparation_report (user_id, report_id, id),
+  CONSTRAINT fk_preparation_report FOREIGN KEY (report_id) REFERENCES assessment_report(id),
+  CONSTRAINT fk_preparation_user FOREIGN KEY (user_id) REFERENCES app_user(id)
+);

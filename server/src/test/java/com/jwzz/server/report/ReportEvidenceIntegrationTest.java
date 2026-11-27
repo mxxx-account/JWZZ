@@ -231,6 +231,67 @@ class ReportEvidenceIntegrationTest {
             .content(mapper.writeValueAsString(Map.of("question", text)));
     }
 
+    @Test
+    void omittedBloodPressureContextIsNotInferredOrCompared() throws Exception {
+        bloodPressure(owner.id(), ANCHOR.minusDays(2), null, "121", "75");
+        bloodPressure(owner.id(), ANCHOR.minusDays(1), "HOME", "122", "76");
+        long report = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, null, "136", "86")).id();
+        var snapshot = mapper.readTree(reports.findById(report).orElseThrow().content());
+        assertEquals("UNSPECIFIED", snapshot.path("context").asText());
+        assertEquals(0, snapshot.path("interpretations").size());
+        mvc.perform(get(EVIDENCE, report).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.current.context").value("UNSPECIFIED"))
+            .andExpect(jsonPath("$.status").value("NO_COMPARABLE_HISTORY"))
+            .andExpect(jsonPath("$.previous").doesNotExist());
+    }
+
+    @Test
+    void preparationRestoresAndInvalidatesAndStaleReviewIsRejected() throws Exception {
+        long report = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, null, "125", "79")).id();
+        String path = "/api/reports/" + report + "/assistant/preparation";
+        var task = preparationPost(path, null);
+        long id = task.path("id").asLong();
+        assertEquals(id, preparationPost(path, null).path("id").asLong());
+        String edit = path + "/" + id;
+        task = preparationPost(edit, Map.of("action", "save", "revision", 1, "focus", "GENERAL"));
+        task = preparationPost(edit, Map.of("action", "pause", "revision", task.path("revision").asInt()));
+        mvc.perform(get(path).session(ownerSession)).andExpect(status().isOk()).andExpect(jsonPath("$.task.paused").value(true));
+        task = preparationPost(edit, Map.of("action", "resume", "revision", task.path("revision").asInt()));
+        task = preparationPost(edit, Map.of("action", "generate", "revision", task.path("revision").asInt()));
+        assertEquals("REVIEW", task.path("state").asText());
+        assertEquals("bp-basics-2026-11-19-v1", task.path("result").path("corpusVersion").asText());
+        assertEquals(2, task.path("result").path("sources").size());
+        int old = task.path("revision").asInt();
+        task = preparationPost(edit, Map.of("action", "approve", "revision", old));
+        assertEquals("APPROVED", task.path("state").asText());
+        task = preparationPost(edit, Map.of("action", "save", "revision", task.path("revision").asInt(), "focus", "RECORDS"));
+        assertEquals("READY", task.path("state").asText());
+        assertEquals(true, task.path("result").isNull());
+        mvc.perform(preparationRequest(edit, Map.of("action", "approve", "revision", old))).andExpect(status().isConflict());
+        mvc.perform(get(path).session(login(syntheticUser("USER").email()))).andExpect(status().isNotFound());
+
+        // Simulate a crashed runner whose lease has expired and whose attempts are exhausted.
+        jdbc.update("UPDATE consultation_preparation SET state='RUNNING',deadline=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND,attempts=3 WHERE id=?", id);
+        mvc.perform(get(path).session(ownerSession)).andExpect(status().isOk()).andExpect(jsonPath("$.task.state").value("FAILED"));
+        mvc.perform(preparationRequest(edit, Map.of("action", "generate", "revision", task.path("revision").asInt())))
+            .andExpect(status().isConflict());
+        assertEquals("CANCELLED", preparationPost(edit, Map.of("action", "cancel", "revision", task.path("revision").asInt())).path("state").asText());
+        assertEquals(false, id == preparationPost(path, null).path("id").asLong());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode preparationPost(String path, Map<String, ?> body) throws Exception {
+        return mapper.readTree(mvc.perform(preparationRequest(path, body))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder preparationRequest(
+        String path, Map<String, ?> body) throws Exception {
+        var csrf = mvc.perform(get("/api/auth/csrf").session(ownerSession)).andExpect(status().isOk()).andReturn().getResponse();
+        String token = mapper.readTree(csrf.getContentAsString()).path("token").asText();
+        var request = post(path).session(ownerSession).cookie(csrf.getCookie("XSRF-TOKEN")).header("X-XSRF-TOKEN", token);
+        return body == null ? request : request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body));
+    }
+
     private UserStore.User syntheticUser(String role) {
         String email = "agent-stage1-" + UUID.randomUUID() + "@example.invalid";
         users.create(email, encoder.encode(PASSWORD), role, "Agent test " + role);

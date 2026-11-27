@@ -33,7 +33,7 @@ export type Report = {
   };
   createdAt: string;
 };
-export type BloodPressureReading = { measuredAt: string; context: "HOME" | "CLINIC"; systolic: number; diastolic: number };
+export type BloodPressureReading = { measuredAt: string; context: "HOME" | "CLINIC" | "UNSPECIFIED"; systolic: number; diastolic: number };
 export type ReportEvidence = {
   reportId: number;
   status: "AVAILABLE" | "NO_COMPARABLE_HISTORY" | "UNSUPPORTED_CATEGORY" | "UNSUPPORTED_SNAPSHOT";

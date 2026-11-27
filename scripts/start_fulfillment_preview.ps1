@@ -1,11 +1,12 @@
 #Requires -Version 7.4
-param([switch]$DisableJobs)
+param([switch]$DisableJobs, [string]$JarPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'local_launcher_common.ps1')
 $root = Split-Path $PSScriptRoot -Parent
 Assert-JwzzPortFree 8085
 Assert-JwzzPortFree 3005
-$jar = Join-Path $root 'server/target/server-0.1.0-SNAPSHOT.jar'
+$jar = if ($JarPath) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JarPath) }
+       else { Join-Path $root 'server/target/server-0.1.0-SNAPSHOT.jar' }
 if (-not (Test-Path -LiteralPath $jar)) { throw 'Build the backend JAR first; see docs/fulfillment-acceptance.md.' }
 $database = Get-JwzzDatabaseEnvironment (Join-Path $root 'server/.env.local.ps1')
 $javaEnv = Get-JwzzChildEnvironment -Service Java -Database $database

@@ -8,7 +8,7 @@ const labels: Record<string, string> = {
   total_cholesterol: "总胆固醇", ldl_cholesterol: "LDL 胆固醇", hdl_cholesterol: "HDL 胆固醇", triglycerides: "甘油三酯",
 };
 const contextLabels: Record<string, string> = {
-  HOME: "居家血压", CLINIC: "诊室血压", FASTING_PLASMA: "空腹实验室血浆",
+  HOME: "居家血压", CLINIC: "诊室血压", UNSPECIFIED: "血压", FASTING_PLASMA: "空腹实验室血浆",
   RANDOM: "随机实验室血糖", POST_MEAL: "餐后血糖", CAPILLARY: "指尖血糖",
   FASTING: "空腹实验室血脂", NON_FASTING: "非空腹实验室血脂",
 };

@@ -67,6 +67,10 @@ public class ReportEvidenceService {
         if (anchor == null) return unavailable(reportId, Status.UNSUPPORTED_SNAPSHOT);
 
         Reading current = anchor.reading();
+        if (IndicatorService.UNSPECIFIED_BP_CONTEXT.equals(current.context())) {
+            return new Evidence(reportId, Status.NO_COMPARABLE_HISTORY, BLOOD_PRESSURE_DICTIONARY,
+                current, null, null, "测量场景未记录，仅展示本次读数，不进行同条件比较。");
+        }
         var match = indicators.previousBloodPressure(actor.id(), anchor.entryId(), current.context(), current.measuredAt());
         if (match.isEmpty()) {
             return new Evidence(reportId, Status.NO_COMPARABLE_HISTORY, BLOOD_PRESSURE_DICTIONARY,
@@ -87,7 +91,7 @@ public class ReportEvidenceService {
         String entryId = snapshot.path("sourceEntryId").asText();
         String context = snapshot.path("context").asText();
         JsonNode values = snapshot.path("values");
-        if (!"HOME".equals(context) && !"CLINIC".equals(context)) return null;
+        if (!"HOME".equals(context) && !"CLINIC".equals(context) && !IndicatorService.UNSPECIFIED_BP_CONTEXT.equals(context)) return null;
         if (!values.isArray() || values.size() != 2) return null;
 
         LocalDateTime measuredAt;

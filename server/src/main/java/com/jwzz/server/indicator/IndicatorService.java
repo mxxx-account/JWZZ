@@ -28,14 +28,18 @@ public class IndicatorService {
         "blood_glucose", "GLUCOSE", "hba1c", "GLUCOSE",
         "total_cholesterol", "LIPID", "ldl_cholesterol", "LIPID",
         "hdl_cholesterol", "LIPID", "triglycerides", "LIPID");
-    private static final Set<String> BP_CONTEXT = Set.of("HOME", "CLINIC");
+    public static final String UNSPECIFIED_BP_CONTEXT = "UNSPECIFIED";
+    private static final Set<String> BP_CONTEXT = Set.of("HOME", "CLINIC", UNSPECIFIED_BP_CONTEXT);
     private static final Set<String> GLUCOSE_CONTEXT = Set.of("FASTING_PLASMA", "RANDOM", "POST_MEAL", "CAPILLARY");
     private static final Set<String> LIPID_CONTEXT = Set.of("FASTING", "NON_FASTING");
 
     public PreparedEntry prepare(EntryRequest request) {
-        if (request == null || request.category() == null || request.measuredAt() == null || request.context() == null
+        if (request == null || request.category() == null || request.measuredAt() == null
             || request.ageYears() == null || request.pregnant() == null || request.values() == null)
-            throw bad("分类、时间、测量条件、年龄、妊娠状态和指标均为必填项");
+            throw bad("分类、时间、年龄、妊娠状态和指标均为必填项");
+        if ("BP".equals(request.category()) && request.context() == null)
+            request = new EntryRequest(request.category(), request.measuredAt(), UNSPECIFIED_BP_CONTEXT,
+                request.ageYears(), request.pregnant(), request.values());
         if (request.measuredAt().isAfter(LocalDateTime.now().plusHours(1))) throw bad("测量时间不能晚于当前时间");
         if (request.ageYears() < 0 || request.ageYears() > 120) throw bad("年龄必须在 0 至 120 岁之间");
         Set<String> contexts = switch (request.category()) {
@@ -44,7 +48,7 @@ public class IndicatorService {
             case "LIPID" -> LIPID_CONTEXT;
             default -> throw bad("未知指标分类");
         };
-        if (!contexts.contains(request.context())) throw bad("测量条件不适用于当前分类");
+        if (request.context() == null || !contexts.contains(request.context())) throw bad("测量条件不适用于当前分类");
         if (request.values().isEmpty() || request.values().size() > 4) throw bad("指标数量不正确");
         if (request.category().equals("BP") && !request.values().keySet().equals(Set.of("systolic_bp", "diastolic_bp")))
             throw bad("血压需要同时录入收缩压和舒张压");

@@ -15,7 +15,7 @@ export function ReportContent({ report }: { report: Report }) {
   return <div className="report-content">
     <p>{content.message}</p>
     {content.sourceEntryId && <>
-      <p className="note">测量条件：{contextLabels[content.context ?? ""] ?? content.context} · 测量时间：{content.measuredAt ? new Date(content.measuredAt).toLocaleString("zh-CN") : "未知"}</p>
+      <p className="note">{content.context && content.context !== "UNSPECIFIED" && <>测量条件：{contextLabels[content.context] ?? content.context} · </>}测量时间：{content.measuredAt ? new Date(content.measuredAt).toLocaleString("zh-CN") : "未知"}</p>
       <ul>{content.values?.map(value => <li key={value.code}>{labels[value.code] ?? value.code}：{value.rawValue} {value.rawUnit} → {value.value} {value.unit}</li>)}</ul>
       <p className="note">规则版本：{report.ruleVersion} · 审核状态：待临床审核</p>
       {content.interpretations?.map(item => <div className="rule-result" key={item.ruleCode}>

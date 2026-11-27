@@ -20,6 +20,7 @@ public class ReportKnowledge {
     public record Answer(String status, String corpusVersion, Topic topic, List<Passage> passages, String notice) {}
     private final String version;
     private final Map<String, Entry> index;
+    private final Map<String, Entry> byId;
     private final List<Topic> topics;
 
     @Autowired
@@ -58,13 +59,23 @@ public class ReportKnowledge {
             choices.add(new Topic(entry.id(), entry.title()));
         }
         index = Map.copyOf(approved);
+        var published = new HashMap<String, Entry>();
+        for (Entry entry : index.values()) published.put(entry.id(), entry);
+        byId = Map.copyOf(published);
         topics = List.copyOf(choices);
     }
 
     public List<Topic> topics() { return topics; }
 
     public Answer answer(String question) {
-        Entry entry = index.get(normalize(question));
+        return answerFor(index.get(normalize(question)));
+    }
+
+    Answer forTopic(String id) {
+        return answerFor(byId.get(id));
+    }
+
+    private Answer answerFor(Entry entry) {
         if (entry == null) return new Answer("INSUFFICIENT_EVIDENCE", version, null, List.of(),
             "目前资料没有覆盖这个问法。可以试试上面的常见问题；如需解读个人数值、症状或用药，请咨询专业人员。");
         return new Answer("ANSWERED", version, new Topic(entry.id(), entry.title()), List.copyOf(entry.passages()),

@@ -11,7 +11,7 @@ const fields: Record<Category, Field[]> = {
   LIPID: [{ code: "total_cholesterol", label: "总胆固醇", unit: "mmol/L", optional: true }, { code: "ldl_cholesterol", label: "LDL 胆固醇", unit: "mmol/L", optional: true }, { code: "hdl_cholesterol", label: "HDL 胆固醇", unit: "mmol/L", optional: true }, { code: "triglycerides", label: "甘油三酯", unit: "mmol/L", optional: true }],
 };
 const contexts: Record<Category, { value: string; label: string }[]> = {
-  BP: [{ value: "HOME", label: "居家测量" }, { value: "CLINIC", label: "诊室测量" }],
+  BP: [],
   GLUCOSE: [{ value: "FASTING_PLASMA", label: "空腹实验室血浆" }, { value: "RANDOM", label: "随机实验室血糖" }, { value: "POST_MEAL", label: "餐后血糖" }, { value: "CAPILLARY", label: "指尖血糖" }],
   LIPID: [{ value: "FASTING", label: "空腹实验室血脂" }, { value: "NON_FASTING", label: "非空腹实验室血脂" }],
 };
@@ -82,7 +82,7 @@ export function IndicatorPanel({ onSaved }: { onSaved: () => void }) {
         value: Number(input[field.code]), unit: units[field.code] ?? field.unit,
       }]));
       const created = await api<IndicatorEntryResponse>("/api/indicators", "POST", {
-        category, measuredAt, context, ageYears: Number(ageYears), pregnant, values,
+        category, measuredAt, ...(category === "BP" ? {} : { context }), ageYears: Number(ageYears), pregnant, values,
       });
       setResult(created);
       setMessageKind("success");
@@ -100,12 +100,12 @@ export function IndicatorPanel({ onSaved }: { onSaved: () => void }) {
     {catalog && <details className="catalog-help"><summary>指标填写说明</summary><ul>{catalog.items.map(item => <li key={item.code}><strong>{item.name}</strong>（{item.unit}）：{item.description}</li>)}</ul><small>说明版本：{catalog.version}</small></details>}
     <form onSubmit={submit} noValidate>
       <div className="form-grid">
-        <label>指标分类<select value={category} onChange={event => { const next = event.target.value as Category; setCategory(next); setContext(contexts[next][0].value); setResult(null); setFieldErrors({}); setMessage(""); }}>
+        <label>指标分类<select value={category} onChange={event => { const next = event.target.value as Category; setCategory(next); setContext(contexts[next][0]?.value ?? ""); setResult(null); setFieldErrors({}); setMessage(""); }}>
           <option value="" disabled>请先选择指标分类</option>
           <option value="BP">血压</option><option value="GLUCOSE">血糖</option><option value="LIPID">血脂</option>
         </select></label>
         <label>测量时间<input type="datetime-local" required aria-invalid={Boolean(fieldErrors.measuredAt)} value={measuredAt} onChange={event => { setMeasuredAt(event.target.value); setFieldErrors(previous => ({ ...previous, measuredAt: "" })); setMessage(""); }} />{fieldErrors.measuredAt && <span className="field-error">{fieldErrors.measuredAt}</span>}</label>
-        <label>测量条件<select value={context} disabled={!category} onChange={event => setContext(event.target.value)}>{!category && <option value="">请先选择分类</option>}{activeContexts.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+        {activeContexts.length > 0 && <label>测量条件<select value={context} onChange={event => setContext(event.target.value)}>{activeContexts.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>}
         <label>测量时年龄<input type="number" min="0" max="120" required aria-invalid={Boolean(fieldErrors.ageYears)} value={ageYears} onChange={event => { setAgeYears(event.target.value); setFieldErrors(previous => ({ ...previous, ageYears: "" })); setMessage(""); }} />{fieldErrors.ageYears && <span className="field-error">{fieldErrors.ageYears}</span>}</label>
       </div>
       <label className="check-row"><input type="checkbox" checked={pregnant} onChange={event => setPregnant(event.target.checked)} />测量时处于妊娠期（暂不适用成人参考规则）</label>

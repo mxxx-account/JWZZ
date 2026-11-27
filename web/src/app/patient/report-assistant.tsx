@@ -15,7 +15,7 @@ type Props = {
 };
 
 const numberFormat = new Intl.NumberFormat("zh-CN", { useGrouping: false, maximumFractionDigits: 4 });
-const contextLabels: Record<BloodPressureReading["context"], string> = { HOME: "居家测量", CLINIC: "诊室测量" };
+const contextLabels: Record<BloodPressureReading["context"], string> = { HOME: "居家测量", CLINIC: "诊室测量", UNSPECIFIED: "场景未记录" };
 const sourceLabels: Record<ReportAssistantDraft["modelStatus"], string> = {
   NOT_REQUESTED: "本地模板 · 未调用 AI",
   DISABLED: "本地模板 · 模型未启用",
@@ -72,7 +72,7 @@ function EvidenceDetails({ evidence }: { evidence: ReportEvidence }) {
         </tr>}
       </tbody>
     </table>
-    {!evidence.previous && <p className="note">没有可比较的同条件历史记录，仅展示本次报告。</p>}
+    {!evidence.previous && evidence.current.context !== "UNSPECIFIED" && <p className="note">没有可比较的同条件历史记录，仅展示本次报告。</p>}
     {evidence.indicators.length > 0 && <details className={styles.glossary}>
       <summary>指标说明</summary>
       <dl>{evidence.indicators.map(item => <div key={item.code}>

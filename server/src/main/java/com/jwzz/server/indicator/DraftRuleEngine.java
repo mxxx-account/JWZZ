@@ -26,7 +26,7 @@ public class DraftRuleEngine {
         Map<String, IndicatorService.NormalizedValue> values = entry.values().stream()
             .collect(Collectors.toMap(IndicatorService.NormalizedValue::code, value -> value));
         List<Interpretation> result = new ArrayList<>();
-        if (request.category().equals("BP")) {
+        if (request.category().equals("BP") && ("HOME".equals(request.context()) || "CLINIC".equals(request.context()))) {
             BigDecimal systolic = values.get("systolic_bp").value();
             BigDecimal diastolic = values.get("diastolic_bp").value();
             if (systolic.compareTo(new BigDecimal("90")) < 0 || diastolic.compareTo(new BigDecimal("60")) < 0)

@@ -54,6 +54,48 @@ function generateButton(page: Page) { return assistant(page).getByRole("button",
 function draftInput(page: Page) { return assistant(page).getByRole("textbox", { name: "咨询草稿", exact: true }); }
 function questionInput(page: Page) { return page.getByRole("textbox", { name: "咨询问题", exact: true }); }
 
+test("简化血压录入后仍可生成报告，咨询准备暂停刷新、审核与修改", async ({ page }) => {
+  await loginSynthetic(page.request, "USER");
+  await page.goto("/patient");
+  await page.getByLabel("指标分类").selectOption("GLUCOSE");
+  await expect(page.getByRole("combobox", { name: "测量条件", exact: true })).toHaveValue("FASTING_PLASMA");
+  await page.getByLabel("指标分类").selectOption("BP");
+  await expect(page.getByRole("combobox", { name: "测量条件", exact: true })).toHaveCount(0);
+  await page.getByLabel("收缩压", { exact: true }).fill("128");
+  await page.getByLabel("舒张压", { exact: true }).fill("78");
+  const saved = page.waitForResponse(r => r.url().endsWith("/api/indicators") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "保存指标并查看研发预览" }).click();
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).not.toHaveProperty("context");
+  const reportId = await generateReport(page.request, (await response.json()).entryId);
+  await page.goto("/patient?view=reports");
+  await selectReport(page, reportId);
+  await expect(assistant(page)).toContainText("测量场景未记录");
+  const flow = page.getByRole("region", { name: "可恢复的咨询准备" });
+  await flow.getByRole("button", { name: "开始或继续准备" }).click();
+  await expect(flow).toContainText("待确认重点");
+  await expect(flow.getByLabel(/静坐|姿势/)).toHaveCount(0);
+  await flow.getByRole("button", { name: "保存咨询重点" }).click();
+  await flow.getByRole("button", { name: "暂停准备任务" }).click();
+  await expect(flow).toContainText("已暂停");
+  await page.reload();
+  await expect(flow).toContainText("已暂停");
+  await flow.getByRole("button", { name: "恢复准备任务" }).click();
+  await flow.getByRole("button", { name: "检索资料并生成准备草稿" }).click();
+  await expect(flow).toContainText("bp-basics-2026-11-19-v1");
+  await flow.getByRole("button", { name: "确认已审核准备草稿" }).click();
+  await expect(flow).toContainText("已审核，尚未发送");
+  await flow.getByRole("combobox", { name: "这次最想向医生确认什么？" }).selectOption("RECORDS");
+  await flow.getByRole("button", { name: "保存咨询重点" }).click();
+  await expect(flow.getByRole("heading", { name: "准备草稿", exact: true })).toHaveCount(0);
+  await expect(flow).toContainText("待生成");
+  expect(await api<unknown[]>(page.request, "/api/consultations")).toHaveLength(0);
+  page.once("dialog", dialog => dialog.accept());
+  await flow.getByRole("button", { name: "取消准备任务" }).click();
+  await expect(flow).toContainText("已取消");
+});
+
 test("血压知识解释引用来源，切换报告不保留内容且无重复 key", async ({ page }, info) => {
   const duplicateKeys: string[] = [];
   page.on("console", message => {

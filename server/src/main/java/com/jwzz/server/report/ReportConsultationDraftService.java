@@ -45,6 +45,8 @@ public class ReportConsultationDraftService {
 
         if (!useModel) return template(reportId, context, ModelStatus.NOT_REQUESTED);
         if (!modelEnabled) return template(reportId, context, ModelStatus.DISABLED);
+        if (!"HOME".equals(context.context()) && !"CLINIC".equals(context.context()))
+            return template(reportId, context, ModelStatus.UNAVAILABLE);
         try {
             limiter.check("report-draft-model", actor.id(), 5);
         } catch (ResponseStatusException exception) {
@@ -71,7 +73,7 @@ public class ReportConsultationDraftService {
     }
 
     private static ConsultationDraft render(long reportId, Context context, Plan plan, Mode mode, ModelStatus modelStatus) {
-        String setting = "HOME".equals(context.context()) ? "居家" : "诊室";
+        String setting = "HOME".equals(context.context()) ? "居家" : "CLINIC".equals(context.context()) ? "诊室" : "";
         List<String> questions = plan.topics().stream().map(topic -> switch (topic) {
             case CURRENT_REVIEW -> "查看本次血压报告时，有哪些信息需要我补充？";
             case MEASUREMENT_DETAILS -> "关于本次" + setting + "测量，您希望我补充哪些测量条件？";

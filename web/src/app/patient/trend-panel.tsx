@@ -8,12 +8,12 @@ const labels: Record<string, string> = {
   total_cholesterol: "总胆固醇", ldl_cholesterol: "LDL 胆固醇", hdl_cholesterol: "HDL 胆固醇", triglycerides: "甘油三酯",
 };
 const contextLabels: Record<string, string> = {
-  HOME: "居家", CLINIC: "诊室", FASTING_PLASMA: "空腹实验室血浆", RANDOM: "随机实验室血糖",
+  HOME: "居家", CLINIC: "诊室", UNSPECIFIED: "场景未记录", FASTING_PLASMA: "空腹实验室血浆", RANDOM: "随机实验室血糖",
   POST_MEAL: "餐后", CAPILLARY: "指尖", FASTING: "空腹实验室血脂", NON_FASTING: "非空腹实验室血脂",
 };
 
 function TrendChart({ rows }: { rows: StoredIndicator[] }) {
-  if (rows.length < 2) return <p className="notice">同条件下至少录入两次，才会显示趋势线。</p>;
+  if (rows.length < 2) return <p className="notice">至少有两次记录才会显示折线图。</p>;
   const values = rows.map(row => Number(row.value));
   const low = Math.min(...values), high = Math.max(...values);
   const pad = Math.max((high - low) * 0.15, 0.1);
@@ -53,19 +53,23 @@ export function TrendPanel({ refreshKey }: { refreshKey: number }) {
   }, [refreshKey]);
   useEffect(() => {
     if (!selected) { setRows([]); return; }
+    let active = true;
+    setRows([]);
     const [code, context] = selected.split("|");
     api<StoredIndicator[]>(`/api/indicators/trends?code=${encodeURIComponent(code)}&context=${encodeURIComponent(context)}`)
-      .then(setRows).catch(() => setMessage("无法读取趋势数据。"));
+      .then(next => { if (active) setRows(next); }).catch(() => { if (active) setMessage("无法读取趋势数据。"); });
+    return () => { active = false; };
   }, [selected, refreshKey]);
   return <section className="workspace-panel history-section">
     <h2>同类指标趋势</h2>
-    <p className="note">只比较同一指标和同一测量条件下最近 50 次标准化数值。折线仅表示记录变化，不代表病情变化或诊断结论。</p>
+    <p className="note">按指标与已记录的测量条件分组，展示最近 50 次标准化数值。折线仅表示记录变化，不代表病情变化或诊断结论。</p>
     {options.length ? <label className="trend-select">选择指标与条件<select value={selected} onChange={event => setSelected(event.target.value)}>
       {options.map(option => <option key={`${option.code}|${option.context}`} value={`${option.code}|${option.context}`}>
         {labels[option.code] ?? option.code} · {contextLabels[option.context] ?? option.context}
       </option>)}
     </select></label> : <p className="notice">录入至少一条指标后可选择趋势。</p>}
     {message && <p role="status" className="error">{message}</p>}
-    {selected && <TrendChart rows={rows} />}
+    {selected.endsWith("|UNSPECIFIED") && <p className="note">以下血压读数只按时间展示，测量条件不明，不能视为同条件对比。</p>}
+    {selected && <TrendChart rows={rows.filter(row => `${row.code}|${row.context}` === selected)} />}
   </section>;
 }
