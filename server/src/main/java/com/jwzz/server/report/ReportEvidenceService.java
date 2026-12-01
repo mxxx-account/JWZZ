@@ -28,7 +28,7 @@ public class ReportEvidenceService {
     );
     private static final String NOTICE = "仅整理记录与数值变化，不提供诊断、治疗或用药建议。";
 
-    public enum Status { AVAILABLE, NO_COMPARABLE_HISTORY, UNSUPPORTED_CATEGORY, UNSUPPORTED_SNAPSHOT }
+    public enum Status { AVAILABLE, CURRENT_ONLY, NO_COMPARABLE_HISTORY, UNSUPPORTED_CATEGORY, UNSUPPORTED_SNAPSHOT }
     public record IndicatorDefinition(String code, String label, String unit, String description) {}
     public record Reading(LocalDateTime measuredAt, String context, BigDecimal systolic, BigDecimal diastolic) {}
     public record Change(BigDecimal systolic, BigDecimal diastolic) {}
@@ -47,6 +47,14 @@ public class ReportEvidenceService {
     }
 
     public Evidence forOwner(UserStore.User actor, long reportId) {
+        return forOwner(actor, reportId, true);
+    }
+
+    Evidence currentForOwner(UserStore.User actor, long reportId) {
+        return forOwner(actor, reportId, false);
+    }
+
+    private Evidence forOwner(UserStore.User actor, long reportId, boolean includeHistory) {
         if (!"USER".equals(actor.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         var report = reports.findOwnedById(actor.id(), reportId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -67,6 +75,8 @@ public class ReportEvidenceService {
         if (anchor == null) return unavailable(reportId, Status.UNSUPPORTED_SNAPSHOT);
 
         Reading current = anchor.reading();
+        if (!includeHistory)
+            return new Evidence(reportId, Status.CURRENT_ONLY, BLOOD_PRESSURE_DICTIONARY, current, null, null, NOTICE);
         if (IndicatorService.UNSPECIFIED_BP_CONTEXT.equals(current.context())) {
             return new Evidence(reportId, Status.NO_COMPARABLE_HISTORY, BLOOD_PRESSURE_DICTIONARY,
                 current, null, null, "测量场景未记录，仅展示本次读数，不进行同条件比较。");

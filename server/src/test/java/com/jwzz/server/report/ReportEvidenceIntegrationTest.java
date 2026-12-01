@@ -246,6 +246,36 @@ class ReportEvidenceIntegrationTest {
     }
 
     @Test
+    void toolAgentChecksRoleOwnershipCsrfAndReturnsOnlyAllowedEvidence() throws Exception {
+        String path = "/api/reports/" + generation.generate(owner.id(),
+            bloodPressure(owner.id(), ANCHOR, null, "125", "79")).id() + "/assistant/tools";
+        var body = Map.of("focus", "RECORDS", "useModel", false);
+        mvc.perform(preparationRequest(path, body)).andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.planner").value("LOCAL"))
+            .andExpect(jsonPath("$.steps[1].tool").value("COMPARABLE_HISTORY"))
+            .andExpect(jsonPath("$.history.status").value("NOT_COMPARABLE"))
+            .andExpect(jsonPath("$.history.previous").doesNotExist())
+            .andExpect(jsonPath("$.current.systolic").value(125))
+            .andExpect(jsonPath("$.current.ageYears").doesNotExist())
+            .andExpect(jsonPath("$.current.pregnant").doesNotExist())
+            .andExpect(jsonPath("$.checklist.length()").value(2));
+        mvc.perform(preparationRequest(path, Map.of("focus", "REVIEW", "useModel", false)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.knowledge.passages.length()").value(2))
+            .andExpect(jsonPath("$.history").doesNotExist());
+        mvc.perform(preparationRequest(path, Map.of("focus", "REVIEW", "useModel", false, "reportId", 9)))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post(path).session(ownerSession).contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
+        var stranger = login(syntheticUser("USER").email());
+        var doctor = syntheticUser("DOCTOR");
+        reports.grant(Long.parseLong(path.split("/")[3]), doctor.id());
+        mvc.perform(sessionPost(path, stranger, body)).andExpect(status().isNotFound());
+        mvc.perform(sessionPost(path, login(doctor.email()), body)).andExpect(status().isForbidden());
+        mvc.perform(sessionPost(path, login(syntheticUser("MERCHANT").email()), body)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void preparationRestoresAndInvalidatesAndStaleReviewIsRejected() throws Exception {
         long report = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, null, "125", "79")).id();
         String path = "/api/reports/" + report + "/assistant/preparation";
@@ -286,9 +316,14 @@ class ReportEvidenceIntegrationTest {
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder preparationRequest(
         String path, Map<String, ?> body) throws Exception {
-        var csrf = mvc.perform(get("/api/auth/csrf").session(ownerSession)).andExpect(status().isOk()).andReturn().getResponse();
+        return sessionPost(path, ownerSession, body);
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder sessionPost(
+        String path, MockHttpSession session, Map<String, ?> body) throws Exception {
+        var csrf = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn().getResponse();
         String token = mapper.readTree(csrf.getContentAsString()).path("token").asText();
-        var request = post(path).session(ownerSession).cookie(csrf.getCookie("XSRF-TOKEN")).header("X-XSRF-TOKEN", token);
+        var request = post(path).session(session).cookie(csrf.getCookie("XSRF-TOKEN")).header("X-XSRF-TOKEN", token);
         return body == null ? request : request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body));
     }
 

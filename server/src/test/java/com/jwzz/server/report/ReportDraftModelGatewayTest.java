@@ -32,6 +32,7 @@ class ReportDraftModelGatewayTest {
     void startFakePython() throws IOException {
         local = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         local.createContext("/v1/report-draft", this::answer);
+        local.createContext("/v1/report-tools", this::answer);
         local.start();
         bridge = new ReportDraftModelGateway(mapper,
             "http://127.0.0.1:" + local.getAddress().getPort() + "/v1/report-draft", AUTH, 3000);
@@ -82,6 +83,25 @@ class ReportDraftModelGatewayTest {
         assertTrue(new ReportDraftModelGateway(mapper, "http://127.0.0.1:" + local.getAddress().getPort() + "/v1/report-draft", "", 3000)
             .request(request).isEmpty());
         assertNull(posted.get());
+    }
+
+    @Test
+    void picksWhitelistedToolsWithoutSendingEvidence() throws Exception {
+        String allowed = """
+            {"tools":["CURRENT_REPORT","APPROVED_KNOWLEDGE","SPECIALTY_DIRECTORY","PREPARATION_CHECKLIST"]}
+            """;
+        reply.set(allowed);
+        var plan = bridge.selectTools(ReportToolAgent.Focus.REVIEW).orElseThrow();
+        assertTrue(plan.contains(ReportToolAgent.Tool.SPECIALTY_DIRECTORY));
+        assertEquals(mapper.readTree("{\"focus\":\"REVIEW\"}"), mapper.readTree(posted.get()));
+        for (String invalid : List.of(allowed.replace("SPECIALTY_DIRECTORY", "SEND_MESSAGE"),
+            allowed.replace("SPECIALTY_DIRECTORY", "APPROVED_KNOWLEDGE"),
+            allowed.replace("\"SPECIALTY_DIRECTORY\"", "{\"tool\":\"SPECIALTY_DIRECTORY\",\"reportId\":17}"),
+            allowed.replace("APPROVED_KNOWLEDGE", "COMPARABLE_HISTORY"),
+            allowed + "{}")) {
+            reply.set(invalid);
+            assertTrue(bridge.selectTools(ReportToolAgent.Focus.REVIEW).isEmpty());
+        }
     }
 
     private void answer(HttpExchange exchange) throws IOException {

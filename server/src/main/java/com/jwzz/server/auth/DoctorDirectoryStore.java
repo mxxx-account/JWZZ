@@ -30,6 +30,15 @@ public class DoctorDirectoryStore {
             + "ORDER BY p.specialty, u.id", (rs, row) -> map(rs));
     }
 
+    public List<String> listedSpecialties() {
+        return jdbc.queryForList("""
+            SELECT DISTINCT p.specialty FROM doctor_profile p
+            JOIN app_user u ON u.id=p.doctor_id AND u.role='DOCTOR'
+            WHERE p.specialty IN ('GENERAL', 'CARDIOLOGY', 'ENDOCRINOLOGY')
+            ORDER BY p.specialty
+            """, String.class);
+    }
+
     public Optional<Doctor> find(long doctorId) {
         return jdbc.query("SELECT u.id, u.email, p.display_name, p.specialty, p.last_seen_at "
             + "FROM doctor_profile p JOIN app_user u ON u.id=p.doctor_id AND u.role='DOCTOR' WHERE u.id=?",

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore
+from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -34,6 +35,19 @@ COMPARE_RECORDS (ask what could make two records comparable), FOLLOW_UP (ask wha
 Never use COMPARE_RECORDS when hasComparableHistory is false.
 Put the selected focus topic first: MEASUREMENT -> MEASUREMENT_DETAILS,
 COMPARISON -> COMPARE_RECORDS, FOLLOW_UP -> FOLLOW_UP. BALANCED does not constrain first topic."""
+
+TOOL_FOCUS = {"REVIEW": "APPROVED_KNOWLEDGE", "RECORDS": "COMPARABLE_HISTORY", "DIRECTORY": "SPECIALTY_DIRECTORY"}
+TOOL_NAMES = frozenset(("CURRENT_REPORT", "COMPARABLE_HISTORY", "APPROVED_KNOWLEDGE",
+                        "SPECIALTY_DIRECTORY", "PREPARATION_CHECKLIST"))
+TOOLS_PROMPT = """Choose a read-only checklist plan based only on the provided focus.
+Return one JSON object with only the key tools, e.g.
+{"tools":["CURRENT_REPORT","APPROVED_KNOWLEDGE","PREPARATION_CHECKLIST"]}.
+Use 3 to 5 distinct identifiers: CURRENT_REPORT returns approved fields of the current report;
+COMPARABLE_HISTORY checks for an earlier compatible record; APPROVED_KNOWLEDGE retrieves checked sources;
+SPECIALTY_DIRECTORY lists department codes; PREPARATION_CHECKLIST summarizes selected results locally.
+CURRENT_REPORT must be first, PREPARATION_CHECKLIST last. For REVIEW include APPROVED_KNOWLEDGE;
+for RECORDS include COMPARABLE_HISTORY; for DIRECTORY include SPECIALTY_DIRECTORY.
+Include optional tools only if useful to that focus. No arguments, extra fields, prose, or diagnosis."""
 
 
 class ContractError(ValueError):
@@ -105,6 +119,27 @@ def validate_choices(data: object, draft: DraftInput) -> dict[str, object]:
     return {"opening": opening, "topics": topics}
 
 
+def parse_tool_focus(data: object) -> str:
+    if not isinstance(data, dict) or data.keys() != {"focus"}:
+        raise ContractError("invalid tool input")
+    focus = data["focus"]
+    if not isinstance(focus, str) or focus not in TOOL_FOCUS:
+        raise ContractError("invalid tool focus")
+    return focus
+
+
+def validate_tools(data: object, focus: str) -> dict[str, object]:
+    if not isinstance(data, dict) or data.keys() != {"tools"}:
+        raise ContractError("invalid tool plan")
+    tools = data["tools"]
+    if (not isinstance(tools, list) or not 3 <= len(tools) <= len(TOOL_NAMES)
+            or any(not isinstance(tool, str) or tool not in TOOL_NAMES for tool in tools)
+            or len(set(tools)) != len(tools) or tools[0] != "CURRENT_REPORT"
+            or tools[-1] != "PREPARATION_CHECKLIST" or TOOL_FOCUS[focus] not in tools):
+        raise ContractError("tools outside the request scope")
+    return {"tools": tools}
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # The configured upstream is the only destination allowed to receive its credential.
@@ -143,11 +178,18 @@ class ChatCompletionsProvider:
         self.opener = build_opener(ProxyHandler({}), _NoRedirect()) if local_http else build_opener(_NoRedirect())
 
     def choose(self, draft: DraftInput) -> dict[str, object]:
+        return self._choose(SYSTEM_PROMPT, draft.data(), lambda data: validate_choices(data, draft))
+
+    def choose_tools(self, focus: str) -> dict[str, object]:
+        return self._choose(TOOLS_PROMPT, {"focus": focus}, lambda data: validate_tools(data, focus))
+
+    def _choose(self, prompt: str, context: dict[str, object],
+                validate: Callable[[object], dict[str, object]]) -> dict[str, object]:
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(draft.data(), separators=(",", ":"))},
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": json.dumps(context, separators=(",", ":"))},
             ],
             "response_format": {"type": "json_object"},
             "stream": False,
@@ -174,7 +216,7 @@ class ChatCompletionsProvider:
             content = choice["message"]["content"]
             if not isinstance(content, str) or not content.strip() or len(content.encode("utf-8")) > MAX_CHOICES_BYTES:
                 raise ProviderError()
-            return validate_choices(parse_json(content), draft)
+            return validate(parse_json(content))
         except HTTPError as error:
             error.close()
             raise ProviderError() from None
@@ -250,7 +292,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path != "/v1/report-draft":
+        if self.path not in ("/v1/report-draft", "/v1/report-tools"):
             self._json(404, {"error": "not_found"})
             return
         authorization = self.headers.get_all("Authorization") or []
@@ -274,7 +316,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length)
             if len(raw) != length:
                 raise ContractError("incomplete body")
-            draft = DraftInput.parse(parse_json(raw))
+            data = parse_json(raw)
+            if self.path == "/v1/report-tools":
+                focus = parse_tool_focus(data)
+                choose = lambda: self.server.provider.choose_tools(focus)
+            else:
+                draft = DraftInput.parse(data)
+                choose = lambda: self.server.provider.choose(draft)
         except (ContractError, OSError):
             self._json(400, {"error": "invalid_input"})
             return
@@ -283,7 +331,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return
         try:
             try:
-                result = self.server.provider.choose(draft)
+                result = choose()
             except ProviderError:
                 self._json(502, {"error": "provider_unavailable"})
                 return

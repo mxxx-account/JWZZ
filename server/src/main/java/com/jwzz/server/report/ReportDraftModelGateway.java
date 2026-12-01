@@ -61,20 +61,33 @@ class ReportDraftModelGateway {
     }
 
     Optional<Plan> request(Context context) {
-        if (endpoint == null || !sharedToken.matches("[A-Za-z0-9._~+/=-]{1,256}") || !slots.tryAcquire())
+        return requestJson(endpoint, context).flatMap(json -> {
+            try { return parse(json, context); }
+            catch (IllegalArgumentException exception) { return Optional.empty(); }
+        });
+    }
+
+    Optional<List<ReportToolAgent.Tool>> selectTools(ReportToolAgent.Focus focus) {
+        URI target = endpoint == null ? null : endpoint.resolve("/v1/report-tools");
+        return requestJson(target, java.util.Map.of("focus", focus))
+            .flatMap(json -> ReportToolAgent.parsePlan(json, focus));
+    }
+
+    private Optional<JsonNode> requestJson(URI target, Object input) {
+        if (target == null || !sharedToken.matches("[A-Za-z0-9._~+/=-]{1,256}") || !slots.tryAcquire())
             return Optional.empty();
         CompletableFuture<HttpResponse<byte[]>> pending = null;
         try {
-            var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofMillis(timeoutMillis))
+            var request = HttpRequest.newBuilder(target).timeout(Duration.ofMillis(timeoutMillis))
                 .header("Content-Type", "application/json").header("Accept", "application/json")
                 .header("Authorization", "Bearer " + sharedToken)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(context))).build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(input))).build();
             pending = client.sendAsync(request, ignored -> new BoundedBody());
             var response = pending.get(timeoutMillis, TimeUnit.MILLISECONDS);
             String contentType = response.headers().firstValue("Content-Type").orElse("");
             if (response.statusCode() != 200 || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].trim()))
                 return Optional.empty();
-            return parse(reader.readTree(response.body()), context);
+            return Optional.ofNullable(reader.readTree(response.body()));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             return Optional.empty();

@@ -1,5 +1,6 @@
 """Local-only Java -> Python -> fake model smoke test, without installing packages."""
 
+import argparse
 import http.cookiejar
 import json
 import os
@@ -44,11 +45,15 @@ class FakeHandler(BaseHTTPRequestHandler):
         if self.server.reply == "limited":
             self.send_error(429)
             return
-        selection = (
-            {"opening": "DIRECT", "topics": ["COMPARE_RECORDS", "FOLLOW_UP"]}
-            if self.server.reply == "valid"
-            else {"opening": "DIRECT", "topics": ["COMPARE_RECORDS", "FOLLOW_UP"], "draft": "untrusted prose"}
-        )
+        if self.server.reply.startswith("tools-"):
+            following = "APPROVED_KNOWLEDGE" if self.server.reply == "tools-valid" else "SUBMIT_CONSULTATION"
+            selection = {"tools": ["CURRENT_REPORT", following, "COMPARABLE_HISTORY", "PREPARATION_CHECKLIST"]}
+        else:
+            selection = (
+                {"opening": "DIRECT", "topics": ["COMPARE_RECORDS", "FOLLOW_UP"]}
+                if self.server.reply == "valid"
+                else {"opening": "DIRECT", "topics": ["COMPARE_RECORDS", "FOLLOW_UP"], "draft": "untrusted prose"}
+            )
         content = json.dumps({"choices": [{"message": {"content": json.dumps(selection)}, "finish_reason": "stop"}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -209,11 +214,48 @@ def check_consultation_flow(patient, report_id, fallback_draft, fake):
     print("PASS report revocation removes doctor chat access and rejects further replies")
 
 
+def check_tools_flow(client, fake):
+    email = f"agent-tools-smoke-{uuid.uuid4().hex}@example.invalid"
+    client.request("/api/auth/register", {"email": email, "name": "工具链虚构用户", "password": PASSWORD, "role": "USER"}, expected=201)
+    client.request("/api/auth/login", {"email": email, "password": PASSWORD}, form=True)
+    reading(client, "2026-01-01T09:00:00", 122.25, 78)
+    entry = reading(client, "2026-01-04T09:00:00", 129.5001, 76)
+    report = client.request("/api/reports", {"entryId": entry})["id"]
+    path = f"/api/reports/{report}/assistant/tools"
+    calls_before = len(fake.requests)
+    local = client.request(path, {"focus": "RECORDS", "useModel": False})
+    assert local["planner"] == "LOCAL" and local["history"]["previous"]["systolic"] == 122.25
+    assert len(fake.requests) == calls_before
+    fake.reply = "tools-valid"
+    result = client.request(path, {"focus": "RECORDS", "useModel": True})
+    assert result["planner"] == "MODEL"
+    assert [step["tool"] for step in result["steps"]] == [
+        "CURRENT_REPORT", "APPROVED_KNOWLEDGE", "COMPARABLE_HISTORY", "PREPARATION_CHECKLIST",
+    ]
+    assert result["knowledge"]["passages"] and result["checklist"]
+    payload = fake.requests[-1]
+    assert json.loads(payload["messages"][1]["content"]) == {"focus": "RECORDS"}
+    for private_value in (email, PASSWORD, entry, "122.25", "129.5001", "2026-01-04"):
+        assert private_value not in json.dumps(payload)
+    fake.reply = "tools-invalid"
+    fallback = client.request(path, {"focus": "RECORDS", "useModel": True})
+    assert fallback["planner"] == "UNAVAILABLE"
+    assert [step["tool"] for step in fallback["steps"]] == ["CURRENT_REPORT", "COMPARABLE_HISTORY", "PREPARATION_CHECKLIST"]
+    assert len(fake.requests) == calls_before + 2
+    assert client.request("/api/consultations") == []
+    assert client.request(f"/api/reports/{report}/grants") == []
+    print("PASS controlled tool selection, private evidence stays local, forbidden tool falls back without any business write")
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--jar", type=Path, default=ROOT / "server" / "target" / "server-0.1.0-SNAPSHOT.jar")
+    parser.add_argument("--check-tools", action="store_true", help="also verify the controlled report tool flow")
+    args = parser.parse_args()
     db_url = os.environ.get("DB_URL", "")
     if not db_url.startswith("jdbc:mysql://") or urllib.parse.urlsplit(db_url[5:]).hostname not in (LOOPBACK, "localhost", "::1"):
         raise SystemExit("Load server/.env.local.ps1 with a local MySQL DB_URL before running.")
-    jar = ROOT / "server" / "target" / "server-0.1.0-SNAPSHOT.jar"
+    jar = args.jar.resolve()
     if not jar.is_file():
         raise SystemExit("Package the stage-three backend before running.")
 
@@ -240,11 +282,14 @@ def main():
                         JWZZ_AGENT_SHARED_TOKEN=shared_token, JWZZ_REDIS_ENABLED="false",
                         DEMO_DOCTOR_EMAIL="", DEMO_DOCTOR_PASSWORD="")
         backend = start_process(stack, ["java", "-jar", str(jar), "--spring.profiles.active=dev",
-            f"--server.address={LOOPBACK}", f"--server.port={java_port}"], java_env)
+            f"--server.address={LOOPBACK}", f"--server.port={java_port}",
+            "--app.notifications.dispatch-enabled=false", "--app.followups.dispatch-enabled=false"], java_env)
         base = f"http://{LOOPBACK}:{java_port}"
         wait_ready(base + "/api/health", backend, "Java backend")
         check_model_flow(Client(base), fake)
-    print("Agent stage-three local integration passed; no external API contacted.")
+        if args.check_tools:
+            check_tools_flow(Client(base), fake)
+    print("Local agent integration passed; no external API contacted.")
 
 
 if __name__ == "__main__":

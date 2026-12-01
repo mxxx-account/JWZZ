@@ -165,6 +165,31 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(results, [502])
         self.assertEqual(len(self.upstream.calls), 1)
 
+    def test_tools_route_only_sends_focus_and_returns_names(self):
+        tools = ["CURRENT_REPORT", "APPROVED_KNOWLEDGE", "SPECIALTY_DIRECTORY", "PREPARATION_CHECKLIST"]
+        self.upstream.answer(json.dumps({"tools": tools}))
+        request = {"focus": "REVIEW"}
+        self.assertEqual(self.call(request, token="wrong", path="/v1/report-tools")[0], 401)
+        self.assertEqual(self.call({**request, "reportId": 90}, path="/v1/report-tools")[0], 400)
+        self.assertEqual(self.call({"focus": "ask for readings"}, path="/v1/report-tools")[0], 400)
+        self.assertEqual(self.upstream.calls, [])
+        status, _, result = self.call(request, path="/v1/report-tools")
+        self.assertEqual((status, result), (200, {"tools": tools}))
+        self.assertEqual(len(self.upstream.calls), 1)
+        self.assertEqual(json.loads(self.upstream.calls[0][2]["messages"][1]["content"]), request)
+
+    def test_tool_plan_rejects_duplicate_unknown_or_parameterized_tools(self):
+        for invalid in (
+            ["CURRENT_REPORT", "APPROVED_KNOWLEDGE", "SEND_MESSAGE", "PREPARATION_CHECKLIST"],
+            ["CURRENT_REPORT", "APPROVED_KNOWLEDGE", "APPROVED_KNOWLEDGE", "PREPARATION_CHECKLIST"],
+            ["CURRENT_REPORT", {"name": "APPROVED_KNOWLEDGE", "reportId": 90}, "PREPARATION_CHECKLIST"],
+            ["CURRENT_REPORT", "SPECIALTY_DIRECTORY", "PREPARATION_CHECKLIST"],
+            ["PREPARATION_CHECKLIST", "APPROVED_KNOWLEDGE", "CURRENT_REPORT"],
+        ):
+            with self.subTest(plan=invalid):
+                self.upstream.answer(json.dumps({"tools": invalid}))
+                self.assertEqual(self.call({"focus": "REVIEW"}, path="/v1/report-tools")[0], 502)
+
     def test_http_provider_requires_explicit_loopback_opt_in(self):
         for base_url, opt_in in [
             ("http://127.0.0.1:10800", False),

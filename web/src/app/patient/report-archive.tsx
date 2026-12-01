@@ -9,6 +9,7 @@ import { ReportContent } from "../report-content";
 import { CONSULTATION_QUESTION_LIMIT, ReportAssistant } from "./report-assistant";
 import { ReportKnowledge } from "./report-knowledge";
 import { ConsultationPreparation } from "./consultation-preparation";
+import { ReportToolAgent } from "./report-tool-agent";
 
 type Summary = { id: number; title: string | null; category: string | null; createdAt: string };
 type Page = { items: Summary[]; total: number; page: number; size: number };
@@ -163,6 +164,7 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
           <ReportContent report={report} />
           {report.content.category === "BP" && <ReportKnowledge key={`knowledge-${report.id}`} reportId={report.id} />}
           {report.content.category === "BP" && <ConsultationPreparation key={`preparation-${report.id}`} reportId={report.id} />}
+          {report.content.category === "BP" && <ReportToolAgent key={`tools-${report.id}`} reportId={report.id} />}
           <ReportAssistant key={`assistant-${report.id}`} reportId={report.id} canFill={grants.length > 0} busy={busy} question={question} onFill={setQuestion} />
           <p className="note">当前授权：{grants.length ? grants.map(grant => doctors.find(doctor => doctor.id === grant.doctorId)?.displayName ?? grant.doctorEmail).join("、") : "无"}</p>
           <DoctorChooser report={report} allReports={contextReports.length ? contextReports : [report]} doctors={doctors} grants={grants} selectedId={selectedDoctorId} busy={busy} onSelect={setSelectedDoctorId} onGrant={doctor => action(() => api<Grant>(`/api/reports/${report.id}/grants`, "POST", { doctorEmail: doctor.email }), "授权成功，可以向这位医生提交咨询。")}

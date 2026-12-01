@@ -54,6 +54,54 @@ function generateButton(page: Page) { return assistant(page).getByRole("button",
 function draftInput(page: Page) { return assistant(page).getByRole("textbox", { name: "咨询草稿", exact: true }); }
 function questionInput(page: Page) { return page.getByRole("textbox", { name: "咨询问题", exact: true }); }
 
+test("受控工具助手显示来源与历史边界，核对前不可复制且不提交咨询", async ({ page }) => {
+  await loginSynthetic(page.request, "USER");
+  const date = "2025-11-02T10:00";
+  await reading(page.request, "2025-11-01T10:00", "HOME", 118, 76);
+  const known = await generateReport(page.request, await reading(page.request, date, "HOME", 126, 78));
+  const unknownEntry = await api<{ entryId: string }>(page.request, "/api/indicators", "POST", {
+    category: "BP", measuredAt: "2025-11-03T10:00", ageYears: 22, pregnant: false,
+    values: { systolic_bp: { value: 128, unit: "mmHg" }, diastolic_bp: { value: 80, unit: "mmHg" } },
+  });
+  const unknown = await generateReport(page.request, unknownEntry.entryId);
+  await page.goto("/patient?view=reports");
+  await selectReport(page, known);
+  const tools = page.getByRole("region", { name: "咨询工具助手" });
+  const generate = tools.getByRole("button", { name: "生成咨询准备清单" });
+  const copy = tools.getByRole("button", { name: "复制已核对清单" });
+  await expect(tools.getByRole("checkbox", { name: /允许模型选择工具/ })).not.toBeChecked();
+  await generate.click();
+  await expect(tools).toContainText("本地计划");
+  await tools.getByText("查看执行步骤和资料来源").click();
+  await expect(tools.getByText(/资料库版本/)).toBeVisible();
+  await expect(tools.getByRole("link", { name: /·/ }).first()).toBeVisible();
+  await expect(copy).toBeDisabled();
+  await tools.getByRole("checkbox", { name: "我已核对这份清单" }).check();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (text: string) => sessionStorage.setItem("test-clipboard", text),
+    } });
+  });
+  await copy.click();
+  await expect(tools.getByRole("status")).toHaveText("已复制清单，未发送给医生。");
+  expect(await page.evaluate(() => sessionStorage.getItem("test-clipboard"))).toContain("想请医生看看本次血压报告");
+  expect(await api<unknown[]>(page.request, "/api/consultations")).toEqual([]);
+
+  await tools.getByRole("combobox", { name: "整理重点" }).selectOption("RECORDS");
+  await expect(copy).toHaveCount(0);
+  await generate.click();
+  await tools.getByText("查看执行步骤和资料来源").click();
+  await expect(tools.getByText(/找到一次更早的同场景记录/)).toBeVisible();
+  await expect(tools.getByText(/118\/76 mmHg/)).toBeVisible();
+  await selectReport(page, unknown);
+  await expect(copy).toHaveCount(0);
+  await tools.getByRole("combobox", { name: "整理重点" }).selectOption("RECORDS");
+  await generate.click();
+  await tools.getByText("查看执行步骤和资料来源").click();
+  await expect(tools.getByText(/本次报告未记录测量场景，不做同条件比较/)).toBeVisible();
+  await expect(tools.getByText(/118\/76 mmHg/)).toHaveCount(0);
+});
+
 test("简化血压录入后仍可生成报告，咨询准备暂停刷新、审核与修改", async ({ page }) => {
   await loginSynthetic(page.request, "USER");
   await page.goto("/patient");

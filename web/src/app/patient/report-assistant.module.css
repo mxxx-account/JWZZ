@@ -51,6 +51,8 @@
 .feedback[role="alert"] { color: #8b2419; }
 .knowledgeForm { display: grid; gap: 8px; margin: 12px 0; }
 .knowledgeForm button { justify-self: start; }
+.check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; font-size: 14px; }
+.check input { flex: none; width: 1rem; height: 1rem; margin: 2px 0 0; accent-color: #126a69; }
 .knowledgeAnswer { overflow-wrap: anywhere; }
 .knowledgeAnswer article { padding: 8px 0; border-bottom: 1px solid #dce7ed; }
 .knowledgeAnswer article small { display: block; margin-top: 4px; }
