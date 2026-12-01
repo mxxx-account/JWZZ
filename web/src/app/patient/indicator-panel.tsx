@@ -162,15 +162,18 @@ export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated }: {
     setDetailsOpen(!rememberedDetails);
   }
 
-  return <section className="workspace-panel indicator-panel">
-    <h2>录入体检指标</h2>
-    <p className="note">可分次录入血压、血糖或血脂。这里只展示研发阶段的参考规则，不提供疾病诊断或患病概率。</p>
+  return <section className={`workspace-panel indicator-panel ${styles.panel}`}>
+    <div className={styles.header}>
+      <h1>录入体检指标</h1>
+      <p className="note">仅展示研发参考规则，不提供诊断或患病概率。</p>
+    </div>
     {!result && <form onSubmit={submit} noValidate>
       <fieldset className={styles.form} disabled={busy !== null} aria-label="体检指标录入">
         <div className={styles.categories} role="group" aria-label="指标分类">{categories.map(item =>
           <button type="button" aria-pressed={category === item.id} key={item.id} onClick={() => {
             if (category !== item.id) { setCategory(item.id); setContext(""); setFieldErrors({}); setError(""); }
           }}>{item.label}</button>)}</div>
+        <div className={styles.columns}>
         <div className={styles.readings}>
           <div className={styles.readingHeading}><h3>测量数值</h3><p className="note">按设备或体检单上的数值和单位填写。{category === "LIPID" && "至少填写一项。"}</p></div>
           <div className={styles.grid}>{activeFields.map(field => <div className={`value-field ${styles.value}`} key={field.code}>
@@ -195,15 +198,15 @@ export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated }: {
           {category === "GLUCOSE" && !showHba1c && <button type="button" className={styles.lightButton}
             onClick={() => setShowHba1c(true)}>＋ 添加糖化血红蛋白（可选）</button>}
         </div>
-        {activeContexts.length > 0 && <label className={styles.control}>测量条件
+        <div className={styles.metadata}>
+        {activeContexts.length > 0 ? <label className={styles.control}>测量条件
           <select required value={context} aria-invalid={Boolean(fieldErrors.context)} aria-describedby={fieldErrors.context ? "entry-context-error" : undefined}
             onChange={event => { setContext(event.target.value); clearError("context"); }}>
             <option value="" disabled>请选择实际测量条件</option>
             {activeContexts.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
           {fieldErrors.context && <span className="field-error" id="entry-context-error">{fieldErrors.context}</span>}
-        </label>}
-        <div className={styles.metadata}>
+        </label> : <div><h3>测量条件</h3><p className="note">血压录入无需选择测量条件。</p></div>}
           <div className={styles.metadataTitle}><h3>测量时间</h3><div className={styles.timeModes} role="group" aria-label="测量时间方式">
             <button type="button" aria-pressed={timeMode === "now"} onClick={() => changeTimeMode("now")}>刚刚测量</button>
             <button type="button" aria-pressed={timeMode === "past"} onClick={() => changeTimeMode("past")}>补录旧记录</button>
@@ -239,6 +242,7 @@ export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated }: {
             <p className="note">{timeMode === "now" ? "已保存的本次信息可在本页面继续录入时沿用。" : "补录按当时情况填写，不会覆盖当前录入的信息。"}</p>
           </div>
         </div>
+        </div>
         {error && <p role="alert" className="error-notice">{error}</p>}
         <button type="submit" className={styles.save}>{busy === "save" ? "保存中…" : "保存记录"}</button>
       </fieldset>
@@ -253,10 +257,12 @@ export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated }: {
       <p>规则状态：待临床审核；以下仅为本地开发预览。</p>
       <ul>{result.values.map(value => <li key={value.code}>{activeFields.find(field => field.code === value.code)?.label ?? value.code}：{value.rawValue} {value.rawUnit} → {value.value} {value.unit}</li>)}</ul>
       {result.draftInterpretations.length === 0 && <p>这组指标目前没有适用的研发参考规则；记录仍已保存。“没有规则”不代表数值安全，若读数异常或身体不适，请联系医疗人员。</p>}
+      {result.draftInterpretations.length > 0 && <details><summary>展开研发参考规则</summary>
       {result.draftInterpretations.map(item => <article key={item.ruleCode}>
         <h4>{item.label}</h4><p>{item.explanation}</p><p className="note">适用范围：{item.applicability} · 规则版本：{item.ruleVersion} · 状态：待临床审核</p>
         <a href={item.sourceUrl} target="_blank" rel="noreferrer">查看来源：{item.sourceTitle}</a>
       </article>)}
+      </details>}
     </div>}
     {catalog && <details className={`catalog-help ${styles.help}`}><summary>指标填写说明</summary>
       <ul>{catalog.items.map(item => <li key={item.code}><strong>{item.name}</strong>（{item.unit}）：{item.description}</li>)}</ul>

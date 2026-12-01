@@ -50,14 +50,16 @@ export default function PatientPage() {
     selectView("reports");
   }
 
-  return <><AppNav role="USER" active="home" /><div className="patient-layout">
+  return <><AppNav role="USER" active="home" /><div className={`patient-layout${view === "entry" ? " patient-layout-entry" : ""}`}>
     <aside className="patient-sidebar" aria-label="用户工作区">
       <div className="patient-sidebar-title"><span>工作区</span><strong>体检指标管理</strong></div>
       <div className="patient-side-links">{views.map(item => <button key={item.id} type="button" className={view === item.id ? "active" : ""} aria-current={view === item.id ? "page" : undefined} onClick={() => { if (item.id === "reports") setReportFocusId(null); selectView(item.id); }}><strong>{item.label}</strong><small>{item.description}</small></button>)}</div>
       <p className="patient-sidebar-note">仅展示研发阶段参考规则，不提供疾病诊断或患病概率。</p>
     </aside>
     <main className="patient-main">
-      <div className="patient-welcome"><div><p className="eyebrow">已登录：{user?.name || user?.email || "加载中…"} · {user?.email}</p><h1>指标与报告首页</h1></div><p>从左侧选择要处理的事项。报告会保留在“我的报告与授权”，无需翻过长长的首页。</p></div>
+      {view === "entry"
+        ? <p className="eyebrow patient-entry-account">已登录：{user?.name || user?.email || "加载中…"}</p>
+        : <div className="patient-welcome"><div><p className="eyebrow">已登录：{user?.name || user?.email || "加载中…"} · {user?.email}</p><h1>指标与报告首页</h1></div><p>从左侧选择要处理的事项。报告会保留在“我的报告与授权”，无需翻过长长的首页。</p></div>}
       {view === "entry" && <IndicatorPanel rememberedDetails={rememberedDetails} onGenerated={openReport}
         onSaved={details => {
           if (details) setRememberedDetails(details);

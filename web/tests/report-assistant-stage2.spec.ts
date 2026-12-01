@@ -54,6 +54,31 @@ function generateButton(page: Page) { return assistant(page).getByRole("button",
 function draftInput(page: Page) { return assistant(page).getByRole("textbox", { name: "咨询草稿", exact: true }); }
 function questionInput(page: Page) { return page.getByRole("textbox", { name: "咨询问题", exact: true }); }
 
+test("血压、血糖、血脂使用一致的双栏且桌面录入不用滚动", async ({ page }) => {
+  await loginSynthetic(page.request, "USER");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/patient");
+  await expect(page.getByRole("heading", { name: "录入体检指标", exact: true })).toBeVisible();
+  for (const category of ["血压", "血糖", "血脂"]) {
+    await page.getByRole("button", { name: category, exact: true }).click();
+    if (category === "血糖") await page.getByRole("button", { name: /添加糖化血红蛋白/ }).click();
+    await expect(page.getByRole("button", { name: "保存记录" })).toBeInViewport({ ratio: 1 });
+    const fits = await page.evaluate(() => {
+      const root = document.documentElement;
+      return root.scrollHeight <= innerHeight && root.scrollWidth <= innerWidth;
+    });
+    expect(fits, `${category}完整录入页应在桌面视口内`).toBe(true);
+    const values = await page.getByRole("heading", { name: "测量数值" }).boundingBox();
+    const metadata = await page.getByRole("heading", { name: "测量时间" }).boundingBox();
+    expect(metadata!.x).toBeGreaterThan(values!.x + values!.width);
+  }
+  await page.getByRole("button", { name: "补录旧记录" }).click();
+  await expect(page.getByRole("button", { name: "保存记录" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 375, height: 720 });
+  await expect(page.getByRole("button", { name: "保存记录" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("快捷录入分别处理当前和历史资料，血糖血脂不默认替用户选择条件", async ({ page }) => {
   await loginSynthetic(page.request, "USER");
   await page.goto("/patient");
