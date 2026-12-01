@@ -1,0 +1,48 @@
+.form { display: grid; gap: 20px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.categories { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.categories button, .timeModes button, .lightButton {
+  background: #f2f7f7; border: 1px solid #d7e5e8; color: #185658;
+  border-radius: 10px; padding: 8px 13px; min-height: 42px;
+}
+.categories button { min-height: 47px; }
+.categories button[aria-pressed="true"], .timeModes button[aria-pressed="true"] {
+  background: #dff3ef; border-color: #167471; color: #0e5451; font-weight: 700;
+}
+.readings { padding: clamp(12px, 2.5vw, 22px); border: 1px solid #cee5e3; border-radius: 14px; background: #f3faf9; }
+.readingHeading { margin-bottom: 13px; }
+.readingHeading h3, .metadata h3 { margin: 0; font-size: 16px; }
+.readingHeading p, .metadata p { margin: 4px 0 0; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.value.value { display: grid; align-items: start; gap: 5px; min-width: 0; }
+.value label, .control { font-weight: 600; }
+.valueControl {
+  display: flex; align-items: center; min-width: 0; border: 1px solid #9ebfc5;
+  border-radius: 10px; background: #fff; padding-right: 9px; gap: 3px;
+}
+.valueControl input {
+  width: 100%; min-width: 0; padding: 10px; border: 0; border-radius: 10px;
+  font-size: clamp(22px, 3vw, 32px); font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.valueControl input::placeholder { color: #677e86; }
+.valueControl select { font-size: 13px; width: auto; padding: 6px 4px; }
+.valueControl span { font-size: 13px; color: #476671; }
+.valueControl:focus-within { outline: 2px solid #167471; outline-offset: 1px; }
+.valueControl:has(input[aria-invalid="true"]) { border-color: #a3352b; }
+.readings > button { margin-top: 12px; }
+.control { display: grid; gap: 6px; width: min(100%, 370px); }
+.control input { width: 100%; min-width: 0; }
+.metadata { display: grid; gap: 12px; padding: 14px 0 0; border-top: 1px solid #dce9e9; }
+.metadataTitle { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: center; }
+.timeModes, .resultActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.resultActions { margin: 12px 0; }
+.help.help { margin: 14px 0 0; padding: 6px 0; background: transparent; }
+.save { justify-self: start; }
+.form :is(input, select)[aria-invalid="true"] { background: #fff8f6; }
+@media (max-width: 720px) {
+  .grid:has(select) { grid-template-columns: 1fr; }
+  .readings .grid:has(select) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 490px) {
+  .readings .grid:has(select) { grid-template-columns: 1fr; }
+  .categories button { padding-inline: 4px; }
+}

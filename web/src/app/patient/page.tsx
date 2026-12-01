@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, homeForRole, type CurrentUser } from "@/lib/api";
 import { AppNav } from "../app-nav";
-import { IndicatorPanel } from "./indicator-panel";
+import { IndicatorPanel, type SavedDetails } from "./indicator-panel";
 import { EntryHistory } from "./entry-history";
 import { TrendPanel } from "./trend-panel";
 import { ReportArchive } from "./report-archive";
@@ -24,6 +24,8 @@ export default function PatientPage() {
   const [indicatorRefreshKey, setIndicatorRefreshKey] = useState(0);
   const [archiveRefreshKey, setArchiveRefreshKey] = useState(0);
   const [reportFocusId, setReportFocusId] = useState<number | null>(null);
+  // Keep confirmed details in this page only, never in shared browser storage.
+  const [rememberedDetails, setRememberedDetails] = useState<SavedDetails | null>(null);
 
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("view");
@@ -42,6 +44,12 @@ export default function PatientPage() {
     window.history.replaceState(window.history.state, "", url);
   }
 
+  function openReport(reportId: number) {
+    setReportFocusId(reportId);
+    setArchiveRefreshKey(value => value + 1);
+    selectView("reports");
+  }
+
   return <><AppNav role="USER" active="home" /><div className="patient-layout">
     <aside className="patient-sidebar" aria-label="用户工作区">
       <div className="patient-sidebar-title"><span>工作区</span><strong>体检指标管理</strong></div>
@@ -50,8 +58,12 @@ export default function PatientPage() {
     </aside>
     <main className="patient-main">
       <div className="patient-welcome"><div><p className="eyebrow">已登录：{user?.name || user?.email || "加载中…"} · {user?.email}</p><h1>指标与报告首页</h1></div><p>从左侧选择要处理的事项。报告会保留在“我的报告与授权”，无需翻过长长的首页。</p></div>
-      {view === "entry" && <IndicatorPanel onSaved={() => setIndicatorRefreshKey(value => value + 1)} />}
-      {view === "history" && <EntryHistory refreshKey={indicatorRefreshKey} onGenerated={async reportId => { setReportFocusId(reportId); setArchiveRefreshKey(value => value + 1); selectView("reports"); }} />}
+      {view === "entry" && <IndicatorPanel rememberedDetails={rememberedDetails} onGenerated={openReport}
+        onSaved={details => {
+          if (details) setRememberedDetails(details);
+          setIndicatorRefreshKey(value => value + 1);
+        }} />}
+      {view === "history" && <EntryHistory refreshKey={indicatorRefreshKey} onGenerated={openReport} />}
       {view === "trends" && <TrendPanel refreshKey={indicatorRefreshKey} />}
       {view === "reports" && <ReportArchive refreshKey={archiveRefreshKey} focusId={reportFocusId} />}
     </main>

@@ -21,15 +21,16 @@ test("患者录入、生成报告、授权咨询，医生接单回复，撤销�
   await page.getByRole("link", { name: "见微知著" }).click();
   await expect(page).toHaveURL(/\/patient$/);
 
-  await page.getByLabel("指标分类").selectOption("BP");
-  await page.getByRole("button", { name: "保存指标并查看研发预览" }).click();
-  await expect(page.locator(".indicator-panel .error-notice")).toContainText("请先修正下方标红的输入");
+  await page.getByRole("button", { name: "血压", exact: true }).click();
+  await page.getByRole("button", { name: "保存记录" }).click();
+  await expect(page.locator(".indicator-panel .error-notice")).toContainText("指标尚未保存");
   await page.locator(".value-field").filter({ hasText: "收缩压" }).locator("input").fill("130");
   await page.locator(".value-field").filter({ hasText: "舒张压" }).locator("input").fill("80");
-  await page.getByRole("button", { name: "保存指标并查看研发预览" }).click();
-  await expect(page.getByText("指标已保存。", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: /最近录入/ }).click();
-  await page.getByRole("button", { name: "生成／查看这次的报告" }).first().click();
+  await page.getByLabel("测量时年龄").fill("22");
+  await page.getByLabel("测量时是否处于妊娠期").selectOption("NO");
+  await page.getByRole("button", { name: "保存记录" }).click();
+  await expect(page.getByRole("heading", { name: "指标已保存" })).toBeVisible();
+  await page.getByRole("button", { name: "生成报告", exact: true }).click();
   await expect(page.locator(".archive-row")).toHaveCount(1);
 
   const report = page.locator(".archive-detail");
@@ -199,10 +200,12 @@ test("医生首页已打开时，新待咨询报告自动出现", async ({ page,
     await page.getByLabel("密码").fill("GrantLiveTest123!");
     await page.getByRole("button", { name: "注册并登录" }).click();
     await expect(page).toHaveURL(/\/patient$/);
-    await page.getByLabel("指标分类").selectOption("BP");
+    await page.getByRole("button", { name: "血压", exact: true }).click();
     await page.locator(".value-field").filter({ hasText: "收缩压" }).locator("input").fill("130");
     await page.locator(".value-field").filter({ hasText: "舒张压" }).locator("input").fill("80");
-    await page.getByRole("button", { name: "保存指标并查看研发预览" }).click();
+    await page.getByLabel("测量时年龄").fill("22");
+    await page.getByLabel("测量时是否处于妊娠期").selectOption("NO");
+    await page.getByRole("button", { name: "保存记录" }).click();
     await page.getByRole("button", { name: /最近录入/ }).click();
     await page.getByRole("button", { name: "生成／查看这次的报告" }).first().click();
     const report = page.locator(".archive-detail");

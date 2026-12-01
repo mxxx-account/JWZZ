@@ -54,6 +54,93 @@ function generateButton(page: Page) { return assistant(page).getByRole("button",
 function draftInput(page: Page) { return assistant(page).getByRole("textbox", { name: "咨询草稿", exact: true }); }
 function questionInput(page: Page) { return page.getByRole("textbox", { name: "咨询问题", exact: true }); }
 
+test("快捷录入分别处理当前和历史资料，血糖血脂不默认替用户选择条件", async ({ page }) => {
+  await loginSynthetic(page.request, "USER");
+  await page.goto("/patient");
+  const save = page.getByRole("button", { name: "保存记录" });
+  const age = page.getByLabel("测量时年龄");
+  const pregnancy = page.getByLabel("测量时是否处于妊娠期");
+  const condition = page.locator("select").filter({ has: page.getByRole("option", { name: "请选择实际测量条件" }) });
+  const captures: unknown[] = [];
+  page.on("request", req => {
+    if (req.url().endsWith("/api/indicators") && req.method() === "POST") captures.push(req.postDataJSON());
+  });
+  await expect(age).toHaveValue("");
+  await expect(pregnancy).toHaveValue("");
+  await expect(page.getByRole("button", { name: "刚刚测量" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("收缩压", { exact: true }).fill("125");
+  await page.getByLabel("舒张压", { exact: true }).fill("79");
+  await save.click();
+  await expect(page.locator(".indicator-panel").getByRole("alert")).toContainText("尚未保存");
+  expect(captures).toHaveLength(0);
+  await age.fill("22");
+  await pregnancy.selectOption("NO");
+  await save.click();
+  await expect(page.getByRole("heading", { name: "指标已保存" })).toBeVisible();
+  await page.getByRole("button", { name: "继续录入" }).click();
+  await expect(page.getByLabel("收缩压", { exact: true })).toHaveValue("");
+  await expect(age).toBeHidden();
+  await expect(page.getByText("22 岁 · 未处于妊娠期")).toBeVisible();
+
+  await page.getByRole("button", { name: "血糖", exact: true }).click();
+  await expect(condition).toHaveValue("");
+  await page.getByLabel("血糖", { exact: true }).fill("5.6");
+  await save.click();
+  await expect(page.getByText("请按实际情况选择测量条件。")).toBeVisible();
+  expect(captures).toHaveLength(1);
+  await condition.selectOption("POST_MEAL");
+  await page.getByRole("button", { name: "添加糖化血红蛋白", exact: false }).click();
+  await expect(page.getByLabel("糖化血红蛋白（可选）")).toBeVisible();
+  await page.getByRole("button", { name: "补录旧记录" }).click();
+  await expect(age).toHaveValue("");
+  await expect(pregnancy).toHaveValue("");
+  await age.fill("20");
+  await pregnancy.selectOption("YES");
+  await page.getByLabel("选择测量时间").fill("2025-05-02T08:40");
+  await save.click();
+  await expect(page.getByRole("heading", { name: "指标已保存" })).toBeVisible();
+  expect(captures[1]).toMatchObject({ ageYears: 20, pregnant: true, context: "POST_MEAL", measuredAt: "2025-05-02T08:40" });
+  await page.getByRole("button", { name: "继续录入" }).click();
+  await expect(page.getByText("22 岁 · 未处于妊娠期")).toBeVisible();
+
+  await page.getByRole("button", { name: "血脂", exact: true }).click();
+  await expect(condition).toHaveValue("");
+  await condition.selectOption("NON_FASTING");
+  await page.getByLabel("总胆固醇", { exact: true }).fill("4.5");
+  await save.click();
+  await expect(page.getByRole("heading", { name: "指标已保存" })).toBeVisible();
+  expect(captures[2]).toMatchObject({ ageYears: 22, pregnant: false, context: "NON_FASTING" });
+  expect((await api<{ id: number }[]>(page.request, "/api/reports"))).toEqual([]);
+});
+
+test("生成报告出错可重试同一条记录，不会重新录入", async ({ page }) => {
+  await loginSynthetic(page.request, "USER");
+  await page.goto("/patient");
+  let saved = 0;
+  const entriesForReport: string[] = [];
+  page.on("request", req => {
+    if (req.url().endsWith("/api/indicators") && req.method() === "POST") saved++;
+    if (req.url().endsWith("/api/reports") && req.method() === "POST") entriesForReport.push(req.postDataJSON().entryId);
+  });
+  await page.route("**/api/reports", route => route.request().method() === "POST"
+    ? route.fulfill({ status: 502, json: { message: "模拟生成失败" } })
+    : route.continue(), { times: 1 });
+  await page.getByLabel("收缩压", { exact: true }).fill("121");
+  await page.getByLabel("舒张压", { exact: true }).fill("81");
+  await page.getByLabel("测量时年龄").fill("26");
+  await page.getByLabel("测量时是否处于妊娠期").selectOption("NO");
+  await page.getByRole("button", { name: "保存记录" }).click();
+  const generate = page.getByRole("button", { name: "生成报告", exact: true });
+  await generate.click();
+  await expect(page.locator(".indicator-panel").getByRole("alert")).toContainText("指标已保存，报告未能打开");
+  await expect(page.getByRole("heading", { name: "指标已保存" })).toBeVisible();
+  await generate.click();
+  await expect(page.locator(".archive-row")).toHaveCount(1);
+  expect(saved).toBe(1);
+  expect(entriesForReport).toHaveLength(2);
+  expect(entriesForReport[1]).toBe(entriesForReport[0]);
+});
+
 test("受控工具助手显示来源与历史边界，核对前不可复制且不提交咨询", async ({ page }) => {
   await loginSynthetic(page.request, "USER");
   const date = "2025-11-02T10:00";
@@ -105,19 +192,24 @@ test("受控工具助手显示来源与历史边界，核对前不可复制且�
 test("简化血压录入后仍可生成报告，咨询准备暂停刷新、审核与修改", async ({ page }) => {
   await loginSynthetic(page.request, "USER");
   await page.goto("/patient");
-  await page.getByLabel("指标分类").selectOption("GLUCOSE");
-  await expect(page.getByRole("combobox", { name: "测量条件", exact: true })).toHaveValue("FASTING_PLASMA");
-  await page.getByLabel("指标分类").selectOption("BP");
+  await page.getByRole("button", { name: "血糖", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "测量条件", exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: "血压", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "测量条件", exact: true })).toHaveCount(0);
   await page.getByLabel("收缩压", { exact: true }).fill("128");
   await page.getByLabel("舒张压", { exact: true }).fill("78");
+  await page.getByLabel("测量时年龄").fill("22");
+  await page.getByLabel("测量时是否处于妊娠期").selectOption("NO");
   const saved = page.waitForResponse(r => r.url().endsWith("/api/indicators") && r.request().method() === "POST");
-  await page.getByRole("button", { name: "保存指标并查看研发预览" }).click();
+  await page.getByRole("button", { name: "保存记录" }).click();
   const response = await saved;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON()).not.toHaveProperty("context");
-  const reportId = await generateReport(page.request, (await response.json()).entryId);
-  await page.goto("/patient?view=reports");
+  const generated = page.waitForResponse(r => r.url().endsWith("/api/reports") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "生成报告", exact: true }).click();
+  const generatedResponse = await generated;
+  expect(generatedResponse.ok()).toBe(true);
+  const reportId = (await generatedResponse.json()).id;
   await selectReport(page, reportId);
   await expect(assistant(page)).toContainText("测量场景未记录");
   const flow = page.getByRole("region", { name: "可恢复的咨询准备" });
