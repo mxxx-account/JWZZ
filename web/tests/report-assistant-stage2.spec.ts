@@ -74,6 +74,13 @@ test("血压、血糖、血脂使用一致的双栏且桌面录入不用滚动",
   }
   await page.getByRole("button", { name: "补录旧记录" }).click();
   await expect(page.getByRole("button", { name: "保存记录" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const panel = (await page.locator(".indicator-panel").boundingBox())!;
+  const save = (await page.getByRole("button", { name: "保存记录" }).boundingBox())!;
+  expect(1600 - (panel.x + panel.width)).toBeLessThanOrEqual(36);
+  expect(900 - (panel.y + panel.height)).toBeLessThanOrEqual(24);
+  expect(900 - (save.y + save.height)).toBeLessThanOrEqual(110);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(900);
   await page.setViewportSize({ width: 375, height: 720 });
   await expect(page.getByRole("button", { name: "保存记录" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

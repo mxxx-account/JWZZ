@@ -6,6 +6,27 @@
 .columns { display: grid; align-items: stretch; gap: 12px; }
 @media (min-width: 1100px) {
   .columns { grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); }
+  .panel:has(.form) { display: flex; flex: 1; flex-direction: column; }
+  .panel > form { display: flex; flex: 1; }
+  .form { width: 100%; grid-template-rows: auto 1fr; }
+  .readings {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    gap: 8px;
+  }
+  .readings > .grid { align-content: center; align-self: stretch; }
+  .metadata.metadata { align-content: space-between; }
+  .readings > button { justify-self: start; }
+}
+@media (min-width: 1100px) and (min-height: 800px) {
+  .panel.panel { padding: clamp(22px, 3vh, 36px); }
+  .form { gap: 16px; }
+  .columns { gap: 16px; }
+  .columns > :is(.readings, .metadata) { padding: clamp(16px, 2.6vh, 28px); }
+  .readings .grid { gap: clamp(12px, 2vh, 22px); }
+  .readings .valueControl input { padding-block: 14px; font-size: clamp(26px, 3.4vh, 36px); }
+  .metadata :is(input, select) { min-height: 44px; }
 }
 .categories { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .categories button, .timeModes button, .lightButton {
