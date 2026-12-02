@@ -28,13 +28,17 @@ public class ReportController {
     public record GrantRequest(String doctorEmail) {}
     public record GrantView(long doctorId, String doctorEmail) {}
     public record GenerateRequest(String entryId) {}
+    public record ArchivePage(List<ReportStore.Summary> items, long total, int page, int size,
+                              ReportAssessmentSummary.Status assessmentStatus) {}
 
     private final UserStore users;
     private final ReportStore reports;
     private final ObjectMapper mapper;
     private final ReportGenerationService generation;
-    public ReportController(UserStore users, ReportStore reports, ObjectMapper mapper, ReportGenerationService generation) {
-        this.users = users; this.reports = reports; this.mapper = mapper; this.generation = generation;
+    private final ReportAssessmentSummary summaries;
+    public ReportController(UserStore users, ReportStore reports, ObjectMapper mapper, ReportGenerationService generation,
+                            ReportAssessmentSummary summaries) {
+        this.users = users; this.reports = reports; this.mapper = mapper; this.generation = generation; this.summaries = summaries;
     }
 
     @GetMapping("/reports")
@@ -45,13 +49,15 @@ public class ReportController {
     }
 
     @GetMapping("/reports/archive")
-    public ReportStore.Page archive(@RequestParam(defaultValue = "0") int page,
+    public ArchivePage archive(@RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "12") int size,
                                     @RequestParam(defaultValue = "NEWEST") String sort,
                                     @RequestParam(required = false) String category,
                                     @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                     @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-                                    @RequestParam(required = false) Long reportId, Principal principal) {
+                                    @RequestParam(required = false) Long reportId,
+                                    @RequestParam(required = false) ReportAssessmentSummary.Status assessmentStatus,
+                                    Principal principal) {
         UserStore.User user = current(principal);
         if (!user.role().equals("USER")) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         if (page < 0 || page > 100000 || size < 1 || size > 50 ||
@@ -59,8 +65,10 @@ public class ReportController {
             (category != null && !List.of("BP", "GLUCOSE", "LIPID").contains(category)) ||
             (from != null && to != null && from.isAfter(to)) || (reportId != null && reportId < 1))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid archive filter");
-        return reports.archive(user.id(), category, from == null ? null : from.atStartOfDay(),
-            to == null ? null : to.plusDays(1).atStartOfDay(), reportId, sort.equals("OLDEST"), page, size);
+        var result = reports.archive(user.id(), category, from == null ? null : from.atStartOfDay(),
+            to == null ? null : to.plusDays(1).atStartOfDay(), reportId, sort.equals("OLDEST"), page, size,
+            assessmentStatus == null ? null : report -> summaries.summarize(report).status() == assessmentStatus);
+        return new ArchivePage(result.items(), result.total(), result.page(), result.size(), assessmentStatus);
     }
 
     @GetMapping("/reports/context")

@@ -2,6 +2,8 @@
 
 在「我的报告与咨询」选择一份报告。摘要先显示结果、已检查与未评估的项目，再显示可采取的下一步。原始读数、规则版本、适用范围与出处可分别展开。咨询和停止共享仍沿用第一阶段。
 
+报告列表顶部提供「全部 / 需要关注 / 未见提示 / 暂不能判断」。状态筛选和已提交的类别、日期、报告编号条件一起生效，并在分页前过滤整个本人档案。筛选不会改写报告摘要。
+
 ## 状态和覆盖范围
 
 | 内容 | 行为 |
@@ -26,7 +28,7 @@
 如果 8080 正在运行上一阶段的后端，先在旧启动终端按 Ctrl+C，再一次性更新正常启动使用的 JAR：
 
 ```powershell
-Copy-Item -LiteralPath '.\.local-run\report-assessment-server\server-0.1.0-SNAPSHOT.jar' `
+Copy-Item -LiteralPath '.\.local-run\report-archive-filter-server\server-0.1.0-SNAPSHOT.jar' `
   -Destination '.\server\target\server-0.1.0-SNAPSHOT.jar' -Force -ErrorAction Stop
 .\scripts\start_local.ps1 -WithAi
 ```
@@ -41,3 +43,5 @@ Copy-Item -LiteralPath '.\.local-run\report-assessment-server\server-0.1.0-SNAPS
 - 独立 MySQL 全量后端测试 81 项通过。三态、LDL 未覆盖、血压场景缺失、历史快照不改写、会话权限及生产环境不展示草案均已验证。
 - TypeScript 检查通过；Edge 浏览器回归 18 项复跑全过。首轮发现报告摘要和工具区使用了相同组件键，给两者加上各自前缀后复跑通过。
 - 使用模拟数据和隔离数据库验收；未调用外部模型，也未停止正式入口的进程。
+
+报告状态筛选追加验证：后端 82 项、Edge 19 项及 TypeScript 检查通过。浏览器验证了首屏之外的旧报告也能筛出、状态和类别条件可以叠加，以及「清空筛选」恢复全部报告。

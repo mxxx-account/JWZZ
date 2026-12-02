@@ -339,6 +339,39 @@ class ReportEvidenceIntegrationTest {
     }
 
     @Test
+    void archiveFiltersAssessmentBeforePagingAndStillChecksOwnership() throws Exception {
+        String path = "/api/reports/archive";
+        long first = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, "HOME", "145", "84")).id();
+        long second = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, "HOME", "142", "81")).id();
+        long noFlag = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, "HOME", "115", "75")).id();
+        long missing = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, null, "145", "84")).id();
+        var other = syntheticUser("USER");
+        long privateReport = generation.generate(other.id(), bloodPressure(other.id(), ANCHOR, "HOME", "149", "85")).id();
+
+        mvc.perform(get(path).session(ownerSession).param("size", "1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(missing));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "ATTENTION").param("size", "1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.assessmentStatus").value("ATTENTION"))
+            .andExpect(jsonPath("$.total").value(2)).andExpect(jsonPath("$.items[0].id").value(second));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "ATTENTION").param("size", "1").param("page", "1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+            .andExpect(jsonPath("$.items[0].id").value(first));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "NO_FLAG_IN_REVIEWED_ITEMS"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+            .andExpect(jsonPath("$.items[0].id").value(noFlag));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "INSUFFICIENT"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+            .andExpect(jsonPath("$.items[0].id").value(missing));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "ATTENTION").param("category", "GLUCOSE"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "ATTENTION")
+                .param("reportId", Long.toString(privateReport)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get(path).session(ownerSession).param("assessmentStatus", "healthy"))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void toolAgentChecksRoleOwnershipCsrfAndReturnsOnlyAllowedEvidence() throws Exception {
         String path = "/api/reports/" + generation.generate(owner.id(),
             bloodPressure(owner.id(), ANCHOR, null, "125", "79")).id() + "/assistant/tools";

@@ -14,7 +14,14 @@ import { specialtyLabels } from "@/lib/specialty";
 import styles from "./report-archive.module.css";
 
 type Summary = { id: number; title: string | null; category: string | null; createdAt: string };
-type Page = { items: Summary[]; total: number; page: number; size: number };
+const assessmentFilters = [
+  { value: "", label: "全部" },
+  { value: "ATTENTION", label: "需要关注" },
+  { value: "NO_FLAG_IN_REVIEWED_ITEMS", label: "未见提示" },
+  { value: "INSUFFICIENT", label: "暂不能判断" },
+] as const;
+type AssessmentFilter = typeof assessmentFilters[number]["value"];
+type Page = { items: Summary[]; total: number; page: number; size: number; assessmentStatus?: AssessmentFilter | null };
 type Filters = { reportId: string; category: string; from: string; to: string; sort: "NEWEST" | "OLDEST" };
 const initialFilters: Filters = { reportId: "", category: "", from: "", to: "", sort: "NEWEST" };
 const categoryLabels: Record<string, string> = { BP: "血压", GLUCOSE: "血糖", LIPID: "血脂" };
@@ -33,6 +40,7 @@ export function ReportArchive({ refreshKey, focusId, onViewTrends }: {
   const router = useRouter();
   const [draftFilters, setDraftFilters] = useState<Filters>({ ...initialFilters, reportId: focusId ? String(focusId) : "" });
   const [filters, setFilters] = useState<Filters>({ ...initialFilters, reportId: focusId ? String(focusId) : "" });
+  const [assessment, setAssessment] = useState<AssessmentFilter>("");
   const [page, setPage] = useState(0);
   const [result, setResult] = useState<Page | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -50,27 +58,31 @@ export function ReportArchive({ refreshKey, focusId, onViewTrends }: {
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const activeDetail = useRef<symbol | null>(null);
+  const autoFocusedId = useRef(focusId ? String(focusId) : "");
   const sending = useRef<symbol | null>(null);
   const lastSubmission = useRef<{ body: string; key: string } | null>(null);
   const report = loadedReport?.id === selectedId ? loadedReport : null;
   const chosenDoctor = doctors.find(doctor => doctor.id === selectedDoctorId);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const params = new URLSearchParams({ page: String(page), size: "12", sort: filters.sort });
     if (filters.category) params.set("category", filters.category);
     if (filters.from) params.set("from", filters.from);
     if (filters.to) params.set("to", filters.to);
     if (filters.reportId) params.set("reportId", filters.reportId);
+    if (assessment) params.set("assessmentStatus", assessment);
     setLoadingList(true); setMessage("");
-    api<Page>(`/api/reports/archive?${params}`).then(next => {
-      if (cancelled) return;
+    api<Page>(`/api/reports/archive?${params}`, "GET", undefined, controller.signal).then(next => {
+      if (controller.signal.aborted) return;
+      if (assessment && next.assessmentStatus !== assessment)
+        throw new Error("当前后端尚不支持报告状态筛选。请更新后端后重试。");
       setResult(next);
       setSelectedId(previous => next.items.some(item => item.id === previous) ? previous : next.items[0]?.id ?? null);
-    }).catch(error => { if (!cancelled) setMessage(error instanceof Error ? error.message : "无法加载报告列表。"); })
-      .finally(() => { if (!cancelled) setLoadingList(false); });
-    return () => { cancelled = true; };
-  }, [filters, page, refreshKey, reload]);
+    }).catch(error => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "无法加载报告列表。"); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingList(false); });
+    return () => controller.abort();
+  }, [filters, page, assessment, refreshKey, reload]);
 
   useEffect(() => {
     setReport(null); setGrants([]); setQuestion(""); setSelectedDoctorId(null);
@@ -107,11 +119,26 @@ export function ReportArchive({ refreshKey, focusId, onViewTrends }: {
     if (draftFilters.from && draftFilters.to && draftFilters.from > draftFilters.to) {
       setMessage("起始日期不能晚于结束日期。"); return;
     }
+    autoFocusedId.current = "";
     setPage(0); setFilters({ ...draftFilters, reportId: draftFilters.reportId.trim() });
   }
 
   function clearFilters() {
-    setDraftFilters(initialFilters); setFilters(initialFilters); setPage(0);
+    autoFocusedId.current = "";
+    if (assessment) { setResult(null); setSelectedId(null); }
+    setAssessment(""); setDraftFilters(initialFilters); setFilters(initialFilters); setPage(0);
+  }
+
+  function selectAssessment(value: AssessmentFilter) {
+    const focus = autoFocusedId.current;
+    if (value === assessment && !focus) return;
+    if (focus) {
+      // An ID auto-filled from “生成报告” is not a user-submitted archive search.
+      autoFocusedId.current = "";
+      setFilters(previous => previous.reportId === focus ? { ...previous, reportId: "" } : previous);
+      setDraftFilters(previous => previous.reportId === focus ? { ...previous, reportId: "" } : previous);
+    }
+    setResult(null); setSelectedId(null); setPage(0); setAssessment(value);
   }
 
   async function stopSharing(consultationId: number) {
@@ -181,7 +208,12 @@ export function ReportArchive({ refreshKey, focusId, onViewTrends }: {
     {message && <p role="status" className="notice">{message}</p>}
     <div className="archive-split">
       <div className="archive-list" aria-label="报告列表">
-        <div className="archive-list-head">{loadingList ? "正在查找…" : `找到 ${result?.total ?? 0} 份报告`}</div>
+        <div className={styles.assessmentFilters} role="group" aria-label="按报告摘要状态筛选">
+          {assessmentFilters.map(option => <button type="button" key={option.value}
+            aria-pressed={assessment === option.value} disabled={busy}
+            onClick={() => selectAssessment(option.value)}>{option.label}</button>)}
+        </div>
+        <div className="archive-list-head" aria-live="polite">{loadingList ? "正在查找…" : result ? `找到 ${result.total} 份报告` : "报告列表"}</div>
         {!loadingList && result?.items.length === 0 && <p className="archive-empty">没有符合条件的报告。可清空筛选后重试。</p>}
         {result?.items.map(item => <button type="button" key={item.id} className={`archive-row ${selectedId === item.id ? "selected" : ""}`} aria-current={selectedId === item.id ? "true" : undefined} onClick={() => setSelectedId(item.id)}>
           <strong>{categoryLabels[item.category ?? ""] ?? item.title ?? "指标"}报告 #{item.id}</strong><span>{item.title ?? "指标记录快照"}</span><small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>

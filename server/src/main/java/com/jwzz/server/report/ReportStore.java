@@ -1,11 +1,14 @@
 package com.jwzz.server.report;
 
 import java.time.LocalDateTime;
+import java.sql.ResultSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.ArrayList;
+import java.util.function.Predicate;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -58,6 +61,11 @@ public class ReportStore {
 
     public Page archive(long userId, String category, LocalDateTime from, LocalDateTime before,
                         Long reportId, boolean oldestFirst, int page, int size) {
+        return archive(userId, category, from, before, reportId, oldestFirst, page, size, null);
+    }
+
+    Page archive(long userId, String category, LocalDateTime from, LocalDateTime before,
+                 Long reportId, boolean oldestFirst, int page, int size, Predicate<Report> assessment) {
         StringBuilder where = new StringBuilder(" WHERE user_id=?");
         var parameters = new ArrayList<Object>();
         parameters.add(userId);
@@ -68,17 +76,47 @@ public class ReportStore {
         if (from != null) { where.append(" AND created_at>=?"); parameters.add(from); }
         if (before != null) { where.append(" AND created_at<?"); parameters.add(before); }
         if (reportId != null) { where.append(" AND id=?"); parameters.add(reportId); }
+        String direction = oldestFirst ? "ASC" : "DESC";
+        String orderBy = " ORDER BY created_at " + direction + ", id " + direction;
+        if (assessment != null) return archiveWithAssessment(where.toString(), orderBy, parameters, page, size, assessment);
         Long count = jdbc.queryForObject("SELECT COUNT(*) FROM assessment_report" + where, Long.class, parameters.toArray());
         var pageParameters = new ArrayList<>(parameters);
         pageParameters.add(size);
         pageParameters.add(page * size);
-        String direction = oldestFirst ? "ASC" : "DESC";
         var items = jdbc.query("SELECT id, created_at, JSON_UNQUOTE(JSON_EXTRACT(report_json, '$.title')) AS title, "
                 + "JSON_UNQUOTE(JSON_EXTRACT(report_json, '$.category')) AS category FROM assessment_report"
-                + where + " ORDER BY created_at " + direction + ", id " + direction + " LIMIT ? OFFSET ?",
+                + where + orderBy + " LIMIT ? OFFSET ?",
             (rs, row) -> new Summary(rs.getLong("id"), rs.getString("title"), rs.getString("category"),
                 rs.getTimestamp("created_at").toLocalDateTime()), pageParameters.toArray());
         return new Page(items, count == null ? 0 : count, page, size);
+    }
+
+    private Page archiveWithAssessment(String where, String orderBy, List<Object> parameters,
+                                       int page, int size, Predicate<Report> assessment) {
+        String sql = """
+            SELECT id, user_id, rule_set_version, report_json, created_at,
+              JSON_UNQUOTE(JSON_EXTRACT(report_json, '$.title')) AS title,
+              JSON_UNQUOTE(JSON_EXTRACT(report_json, '$.category')) AS category
+            FROM assessment_report
+            """ + where + orderBy;
+        var items = new ArrayList<Summary>(size);
+        long offset = (long) page * size;
+        long[] count = {0};
+        jdbc.query(connection -> {
+            var statement = connection.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+            // MySQL streams these already owner-scoped snapshots. Only the requested page is retained.
+            statement.setFetchSize(Integer.MIN_VALUE);
+            for (int i = 0; i < parameters.size(); i++) statement.setObject(i + 1, parameters.get(i));
+            return statement;
+        }, (RowCallbackHandler) row -> {
+            var report = new Report(row.getLong("id"), row.getLong("user_id"), row.getString("rule_set_version"),
+                row.getString("report_json"), row.getTimestamp("created_at").toLocalDateTime());
+            if (!assessment.test(report)) return;
+            if (count[0] >= offset && items.size() < size)
+                items.add(new Summary(report.id(), row.getString("title"), row.getString("category"), report.createdAt()));
+            count[0]++;
+        });
+        return new Page(List.copyOf(items), count[0], page, size);
     }
 
     public List<Report> latestByCategory(long userId) {

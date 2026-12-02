@@ -40,3 +40,24 @@
 .workspace :global(.consultation-confirm) p { margin: 4px 0 0; color: #4a646f; }
 .workspace :global(.consultation-share-row) button { background: #e0efec; color: #175553; }
 .consultationTarget { scroll-margin-top: 82px; }
+.assessmentFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 10px 8px;
+}
+.assessmentFilters button {
+  padding: 6px 9px;
+  border: 1px solid #cde0e4;
+  border-radius: 9px;
+  background: #fff;
+  color: #204b57;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.assessmentFilters button[aria-pressed="true"] {
+  border-color: #126a69;
+  background: #e0f2ef;
+  color: #0d5957;
+  font-weight: 700;
+}

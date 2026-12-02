@@ -99,3 +99,36 @@ test("摘要接口不可用可重试，不阻断原始报告与咨询", async ({
   await card.getByRole("button", { name: "重试摘要" }).click();
   await expect(card.getByText("已检查项目中未见提示", { exact: true })).toBeVisible();
 });
+
+test("报告列表顶部按状态筛选整个档案，清空后显示全部", async ({ page }) => {
+  await signIn(page.request);
+  const attention = await report(page.request, "GLUCOSE", { blood_glucose: mmol(6.8) }, "FASTING_PLASMA");
+  const missing = await report(page.request, "LIPID", { ldl_cholesterol: mmol(2.5) }, "FASTING");
+  for (let i = 0; i < 12; i++) {
+    await report(page.request, "BP", { systolic_bp: mmHg(115), diastolic_bp: mmHg(76) }, "HOME");
+  }
+  await page.goto("/patient?view=reports");
+  const group = page.getByRole("group", { name: "按报告摘要状态筛选" });
+  const list = page.locator(".archive-list");
+  const attentionRow = list.locator(".archive-row").filter({ hasText: new RegExp(`#${attention}(?!\\d)`) });
+  const missingRow = list.locator(".archive-row").filter({ hasText: new RegExp(`#${missing}(?!\\d)`) });
+  await expect(group.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(list.locator(".archive-list-head")).toHaveText("找到 14 份报告");
+  await expect(attentionRow).toHaveCount(0);
+  await group.getByRole("button", { name: "需要关注", exact: true }).click();
+  await expect(list.locator(".archive-list-head")).toHaveText("找到 1 份报告");
+  await expect(attentionRow).toBeVisible();
+  await expect(page.getByRole("region", { name: "报告摘要" }).getByText("有指标需要关注", { exact: true })).toBeVisible();
+  await group.getByRole("button", { name: "未见提示", exact: true }).click();
+  await expect(list.locator(".archive-list-head")).toHaveText("找到 12 份报告");
+  await expect(attentionRow).toHaveCount(0);
+  await group.getByRole("button", { name: "暂不能判断", exact: true }).click();
+  await expect(missingRow).toBeVisible();
+  await expect(list.locator(".archive-list-head")).toHaveText("找到 1 份报告");
+  await page.getByLabel("指标类别").selectOption("BP");
+  await page.getByRole("button", { name: "查找报告", exact: true }).click();
+  await expect(list.getByText(/没有符合条件的报告/)).toBeVisible();
+  await page.getByRole("button", { name: "清空筛选" }).click();
+  await expect(list.locator(".archive-list-head")).toHaveText("找到 14 份报告");
+  await expect(group.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
