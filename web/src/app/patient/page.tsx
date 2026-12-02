@@ -14,7 +14,7 @@ const views: { id: View; label: string; description: string }[] = [
   { id: "entry", label: "录入体检指标", description: "记录新的测量结果" },
   { id: "history", label: "最近录入", description: "查看记录并生成报告" },
   { id: "trends", label: "同类指标趋势", description: "对比历次测量" },
-  { id: "reports", label: "我的报告与授权", description: "查找、授权与咨询" },
+  { id: "reports", label: "我的报告与咨询", description: "查找报告、咨询医生" },
 ];
 
 export default function PatientPage() {
@@ -59,7 +59,7 @@ export default function PatientPage() {
     <main className="patient-main">
       {view === "entry"
         ? <p className="eyebrow patient-entry-account">已登录：{user?.name || user?.email || "加载中…"}</p>
-        : <div className="patient-welcome"><div><p className="eyebrow">已登录：{user?.name || user?.email || "加载中…"} · {user?.email}</p><h1>指标与报告首页</h1></div><p>从左侧选择要处理的事项。报告会保留在“我的报告与授权”，无需翻过长长的首页。</p></div>}
+        : <div className="patient-welcome"><div><p className="eyebrow">已登录：{user?.name || user?.email || "加载中…"} · {user?.email}</p><h1>指标与报告首页</h1></div><p>从左侧选择要处理的事项。报告会保留在“我的报告与咨询”，无需翻过长长的首页。</p></div>}
       {view === "entry" && <IndicatorPanel rememberedDetails={rememberedDetails} onGenerated={openReport}
         onSaved={details => {
           if (details) setRememberedDetails(details);

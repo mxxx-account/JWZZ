@@ -53,7 +53,7 @@ function ReadingRow({ label, reading }: { label: string; reading: BloodPressureR
 
 function EvidenceDetails({ evidence }: { evidence: ReportEvidence }) {
   if (evidence.status === "UNSUPPORTED_CATEGORY") {
-    return <p className="note">目前仅支持血压报告的对比与草稿。你仍可查看原报告、授权并手动提交咨询。</p>;
+    return <p className="note">目前仅支持血压报告的对比与草稿。你仍可查看原报告并手动提交咨询。</p>;
   }
   if (evidence.status === "UNSUPPORTED_SNAPSHOT" || !evidence.current) {
     return <p className="note">这份报告的快照格式或字段暂不支持解读。你仍可手动提交咨询。</p>;
@@ -213,7 +213,7 @@ export function ReportAssistant({ reportId, canFill, busy, question, onFill }: P
         <div className={styles.actions}>
           <button type="button" disabled={!canFill || busy || !trimmedDraft} onClick={() => fill()}>填入咨询草稿</button>
           {!editingOptions && <button type="button" className="secondary" onClick={() => setEditingOptions(true)}>调整生成选项</button>}
-          {!canFill && <p className="note">可先编辑草稿，授权医生后即可填入。这份草稿尚未发送。</p>}
+          {!canFill && <p className="note">这份草稿尚未发送。</p>}
         </div>
         {choosing && canFill && <div className={styles.merge} role="group" aria-label="选择如何填入草稿">
           <p>咨询框已有内容，请选择追加、替换或取消。</p>

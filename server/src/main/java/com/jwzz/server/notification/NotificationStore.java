@@ -26,10 +26,10 @@ public class NotificationStore {
     private static final String VISIBLE = """
         n.recipient_id=? AND (
           (n.event_type='CONSULTATION_SUBMITTED' AND EXISTS (
-            SELECT 1 FROM consultation_request c JOIN report_access_grant g ON g.report_id=c.report_id
+            SELECT 1 FROM consultation_request c JOIN active_consultation_share s ON s.consultation_id=c.id
             JOIN app_user a ON a.id=n.recipient_id AND a.role='DOCTOR'
             WHERE c.id=n.resource_id AND c.target_doctor_id=n.recipient_id
-              AND g.doctor_id=n.recipient_id AND g.revoked_at IS NULL))
+              AND s.doctor_id=n.recipient_id))
           OR (n.event_type IN ('DOCTOR_REPLIED','CONSULTATION_CLOSED') AND EXISTS (
             SELECT 1 FROM consultation_request c JOIN app_user a ON a.id=n.recipient_id AND a.role='USER'
             WHERE c.id=n.resource_id AND c.user_id=n.recipient_id))

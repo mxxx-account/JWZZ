@@ -47,6 +47,9 @@ async function selectReport(page: Page, id: number) {
   await row.click();
   await expect(row).toHaveAttribute("aria-current", "true");
   await expect(page.locator(".archive-detail .report-heading small")).toHaveText(new RegExp(`^#${id}\\s`));
+  const extra = page.getByText("详细解读与准备工具", { exact: true });
+  if (!(await extra.evaluate(element => element.parentElement instanceof HTMLDetailsElement && element.parentElement.open)))
+    await extra.click();
 }
 
 function assistant(page: Page) { return page.getByRole("region", { name: assistantName }); }
@@ -252,6 +255,7 @@ test("简化血压录入后仍可生成报告，咨询准备暂停刷新、审�
   await flow.getByRole("button", { name: "暂停准备任务" }).click();
   await expect(flow).toContainText("已暂停");
   await page.reload();
+  await selectReport(page, reportId);
   await expect(flow).toContainText("已暂停");
   await flow.getByRole("button", { name: "恢复准备任务" }).click();
   await flow.getByRole("button", { name: "检索资料并生成准备草稿" }).click();
@@ -308,21 +312,68 @@ test("血压知识解释引用来源，切换报告不保留内容且无重复 k
 });
 function fillButton(page: Page) { return assistant(page).getByRole("button", { name: "填入咨询草稿", exact: true }); }
 
-async function authorizeInUI(page: Page, doctorEmail: string) {
-  await page.getByLabel("通过医生账号（邮箱）授权").fill(doctorEmail);
-  await page.getByRole("button", { name: "授权此医生", exact: true }).click();
+async function selectDoctorInUI(page: Page, doctorEmail: string) {
+  await page.getByLabel("查找医生").fill(doctorEmail);
+  await page.locator(".doctor-option").filter({ hasText: doctorEmail }).click();
   await expect(questionInput(page)).toBeVisible();
 }
 
-async function revokeTestGrants(client: APIRequestContext, reportId: number) {
+async function stopTestShares(client: APIRequestContext, reportId: number) {
   if (!reportId) return;
-  const path = `/api/reports/${reportId}/grants`;
-  for (const { doctorId } of await api<{ doctorId: number }[]>(client, path)) {
-    await api(client, `${path}/${doctorId}`, "DELETE");
+  const items = await api<{ id: number; reportId: number; shareStatus?: string }[]>(client, "/api/consultations");
+  for (const item of items.filter(row => row.reportId === reportId && row.shareStatus === "SHARED")) {
+    await api(client, `/api/consultations/${item.id}/share`, "DELETE");
   }
 }
 
-test("报告事实与模板草稿：先编辑、再授权，追加或替换后才由用户提交", async ({ page, browser }) => {
+test("快捷咨询收到失败提示后原样重试，已提交请求只产生一条消息", async ({ page, browser }) => {
+  const doctor = await browser.newContext();
+  let reportId = 0;
+  try {
+    const doctorEmail = await loginSynthetic(doctor.request, "DOCTOR");
+    await loginSynthetic(page.request, "USER");
+    reportId = await generateReport(page.request, await reading(page.request, "2026-01-04T09:00:00", "HOME", 124, 78));
+    await page.goto("/patient?view=reports");
+    const send = page.getByRole("button", { name: "共享本报告并发送" });
+    const options = page.getByRole("group", { name: "建议提问" });
+    await expect(page.locator('.doctor-option[aria-pressed="true"]')).toHaveCount(0);
+    await options.getByRole("button").first().click();
+    await expect(send).toBeDisabled();
+    await selectDoctorInUI(page, doctorEmail);
+    await expect(send).toBeEnabled();
+    expect(await api<unknown[]>(page.request, "/api/consultations")).toEqual([]);
+    expect((await doctor.request.get(`${apiBase}/api/reports/${reportId}`)).status()).toBe(404);
+
+    let submissionKey: string | undefined;
+    const endpoint = "**/api/consultations/share-and-send";
+    await page.route(endpoint, async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      submissionKey = route.request().postDataJSON().submissionKey;
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(201);
+      await route.fulfill({
+        status: 502,
+        headers: { "Access-Control-Allow-Origin": new URL(page.url()).origin, "Access-Control-Allow-Credentials": "true" },
+        json: { message: "模拟响应丢失" },
+      });
+    });
+    await send.click();
+    await expect(page.locator(".consultation-area").getByRole("alert")).toContainText("模拟响应丢失");
+    await page.unroute(endpoint);
+    const retry = page.waitForRequest(request => request.url().endsWith("/consultations/share-and-send") && request.method() === "POST");
+    await send.click();
+    expect((await retry).postDataJSON().submissionKey).toBe(submissionKey);
+    await expect(page).toHaveURL(/\/patient\/messages\?conversation=\d+$/);
+    await expect(page.locator(".chat-bubble")).toHaveCount(1);
+    expect(await api<unknown[]>(page.request, "/api/consultations")).toHaveLength(1);
+    expect((await doctor.request.get(`${apiBase}/api/reports/${reportId}`)).status()).toBe(200);
+  } finally {
+    try { await stopTestShares(page.request, reportId); }
+    finally { await doctor.close(); }
+  }
+});
+
+test("报告事实与模板草稿：可编辑和选医生，最后一次点击共享并发送", async ({ page, browser }) => {
   const doctor = await browser.newContext();
   let reportId = 0;
   try {
@@ -345,12 +396,13 @@ test("报告事实与模板草稿：先编辑、再授权，追加或替换后�
     await expect(draftInput(page)).not.toHaveValue("");
     const edited = "您好，请帮我核对两次居家记录的测量条件。";
     await draftInput(page).fill(edited);
-    await expect(fillButton(page)).toBeDisabled();
-    await expect(questionInput(page)).toHaveCount(0);
+    await expect(fillButton(page)).toBeEnabled();
+    await expect(questionInput(page)).toHaveValue("");
+    await expect(page.getByRole("button", { name: "共享本报告并发送" })).toBeDisabled();
     expect(await api<unknown[]>(client, `/api/reports/${reportId}/grants`)).toHaveLength(0);
     expect(await api<unknown[]>(client, "/api/consultations")).toHaveLength(0);
 
-    await authorizeInUI(page, doctorEmail);
+    await selectDoctorInUI(page, doctorEmail);
     await expect(draftInput(page)).toHaveValue(edited);
     await fillButton(page).click();
     await expect(questionInput(page)).toHaveValue(edited);
@@ -367,14 +419,15 @@ test("报告事实与模板草稿：先编辑、再授权，追加或替换后�
 
     expect(await api<unknown[]>(client, "/api/consultations")).toHaveLength(0);
     expect(await api<unknown[]>(doctor.request, "/api/doctor/consultations")).toHaveLength(0);
-    await page.getByRole("button", { name: "提交咨询并打开消息" }).click();
+    await expect(page.getByText(`发送时仅共享报告 #${reportId} 和上方问题，不会共享历史报告。`)).toBeVisible();
+    await page.getByRole("button", { name: "共享本报告并发送" }).click();
     await expect(page).toHaveURL(/\/patient\/messages\?conversation=\d+$/);
     await expect(page.locator(".chat-bubble").first()).toHaveText(edited);
     const doctorHome = await doctor.newPage();
     await doctorHome.goto("/doctor");
     await expect(doctorHome.locator(`.report-list > article[data-report-id="${reportId}"] .doctor-request`)).toContainText(edited);
   } finally {
-    try { await revokeTestGrants(page.request, reportId); }
+    try { await stopTestShares(page.request, reportId); }
     finally { await doctor.close(); }
   }
 });
@@ -388,7 +441,7 @@ test("草稿请求失败不影响手写内容或报告事实，重试可以恢�
     reportId = await generateReport(page.request, await reading(page.request, "2026-01-05T09:00:00", "HOME", 125, 79));
     await page.goto("/patient?view=reports");
     await selectReport(page, reportId);
-    await authorizeInUI(page, doctorEmail);
+    await selectDoctorInUI(page, doctorEmail);
     const manual = "手写的咨询问题，不应被重试覆盖。";
     await questionInput(page).fill(manual);
     const route = `**/api/reports/${reportId}/assistant`;
@@ -403,7 +456,7 @@ test("草稿请求失败不影响手写内容或报告事实，重试可以恢�
     await expect(questionInput(page)).toHaveValue(manual);
     expect(await api<unknown[]>(page.request, "/api/consultations")).toHaveLength(0);
   } finally {
-    try { await revokeTestGrants(page.request, reportId); }
+    try { await stopTestShares(page.request, reportId); }
     finally { await doctor.close(); }
   }
 });

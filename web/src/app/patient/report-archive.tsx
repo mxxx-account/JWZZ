@@ -10,12 +10,22 @@ import { CONSULTATION_QUESTION_LIMIT, ReportAssistant } from "./report-assistant
 import { ReportKnowledge } from "./report-knowledge";
 import { ConsultationPreparation } from "./consultation-preparation";
 import { ReportToolAgent } from "./report-tool-agent";
+import { specialtyLabels } from "@/lib/specialty";
+import styles from "./report-archive.module.css";
 
 type Summary = { id: number; title: string | null; category: string | null; createdAt: string };
 type Page = { items: Summary[]; total: number; page: number; size: number };
 type Filters = { reportId: string; category: string; from: string; to: string; sort: "NEWEST" | "OLDEST" };
 const initialFilters: Filters = { reportId: "", category: "", from: "", to: "", sort: "NEWEST" };
 const categoryLabels: Record<string, string> = { BP: "血压", GLUCOSE: "血糖", LIPID: "血脂" };
+function starterQuestions(category: string | undefined) {
+  const name = categoryLabels[category ?? ""] ?? "指标";
+  return [
+    `您好，想请您看看这份${name}报告，有哪些信息需要我补充？`,
+    `这次${name}记录还需要核对哪些测量条件或单位？`,
+    `如果之后要对照${name}记录，我可以提前整理哪些材料？`,
+  ];
+}
 
 export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; focusId: number | null }) {
   const router = useRouter();
@@ -25,19 +35,23 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
   const [result, setResult] = useState<Page | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loadedReport, setReport] = useState<Report | null>(null);
-  const [contextReports, setContextReports] = useState<Report[]>([]);
   const [grants, setGrants] = useState<Grant[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [selectedDoctorId, setSelectedDoctorId] = useState<number | null>(null);
+  const [openedToolsFor, setOpenedToolsFor] = useState<number | null>(null);
   const [question, setQuestion] = useState("");
   const [message, setMessage] = useState("");
+  const [submissionError, setSubmissionError] = useState("");
   const [loadingList, setLoadingList] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const activeDetail = useRef<symbol | null>(null);
+  const sending = useRef<symbol | null>(null);
+  const lastSubmission = useRef<{ body: string; key: string } | null>(null);
   const report = loadedReport?.id === selectedId ? loadedReport : null;
+  const chosenDoctor = doctors.find(doctor => doctor.id === selectedDoctorId);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +71,8 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
   }, [filters, page, refreshKey, reload]);
 
   useEffect(() => {
-    setReport(null); setGrants([]); setQuestion(""); setSelectedDoctorId(null); setBusy(false);
+    setReport(null); setGrants([]); setQuestion(""); setSelectedDoctorId(null);
+    setOpenedToolsFor(null); setBusy(false); setSubmissionError("");
     setLoadingDetail(selectedId !== null);
     if (selectedId === null) return;
     const detail = Symbol();
@@ -66,16 +81,15 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
       api<Report>(`/api/reports/${selectedId}`),
       api<Grant[]>(`/api/reports/${selectedId}/grants`),
       api<Doctor[]>("/api/doctors"),
-      api<Report[]>("/api/reports/context"),
       api<Consultation[]>("/api/consultations"),
-    ]).then(([nextReport, nextGrants, nextDoctors, nextContext, nextConsultations]) => {
+    ]).then(([nextReport, nextGrants, nextDoctors, nextConsultations]) => {
       if (activeDetail.current !== detail) return;
       if (nextReport.status === "rejected") throw nextReport.reason;
-      if (nextGrants.status === "rejected") throw nextGrants.reason;
-      setReport(nextReport.value); setGrants(nextGrants.value);
+      setReport(nextReport.value); setGrants(nextGrants.status === "fulfilled" ? nextGrants.value : []);
       setDoctors(nextDoctors.status === "fulfilled" ? nextDoctors.value : []);
-      setContextReports(nextContext.status === "fulfilled" ? nextContext.value : []);
       setConsultations(nextConsultations.status === "fulfilled" ? nextConsultations.value : []);
+      if (nextGrants.status === "rejected" || nextConsultations.status === "rejected")
+        setMessage("部分共享记录暂时无法加载，请刷新报告后重试。");
     }).catch(error => { if (activeDetail.current === detail) setMessage(error instanceof Error ? error.message : "无法加载报告详情。"); })
       .finally(() => { if (activeDetail.current === detail) setLoadingDetail(false); });
     return () => { activeDetail.current = null; };
@@ -98,20 +112,31 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
     setDraftFilters(initialFilters); setFilters(initialFilters); setPage(0);
   }
 
-  async function action<T>(run: () => Promise<T>, success: string, after?: (result: T) => void) {
+  async function stopSharing(consultationId: number) {
     const detail = activeDetail.current;
     if (!detail || !report || busy) return;
-    setBusy(true); setMessage("");
+    setBusy(true); setSubmissionError("");
     try {
-      const result = await run();
+      await api<void>(`/api/consultations/${consultationId}/share`, "DELETE");
       if (activeDetail.current !== detail) return;
-      const nextGrants = await api<Grant[]>(`/api/reports/${report.id}/grants`);
-      if (activeDetail.current !== detail) return;
-      setGrants(nextGrants);
-      after?.(result);
-      setMessage(success);
+      setConsultations(items => items.map(item => item.id === consultationId ? { ...item, shareStatus: "REVOKED" } : item));
     } catch (error) {
-      if (activeDetail.current === detail) setMessage(error instanceof Error ? error.message : "操作失败。");
+      if (activeDetail.current === detail) setSubmissionError(error instanceof Error ? error.message : "操作失败。");
+    } finally {
+      if (activeDetail.current === detail) setBusy(false);
+    }
+  }
+
+  async function stopLegacySharing(doctorId: number) {
+    const detail = activeDetail.current;
+    if (!detail || !report || busy) return;
+    setBusy(true); setSubmissionError("");
+    try {
+      await api<void>(`/api/reports/${report.id}/grants/${doctorId}`, "DELETE");
+      if (activeDetail.current !== detail) return;
+      setGrants(items => items.filter(item => item.doctorId !== doctorId));
+    } catch (error) {
+      if (activeDetail.current === detail) setSubmissionError(error instanceof Error ? error.message : "操作失败。");
     } finally {
       if (activeDetail.current === detail) setBusy(false);
     }
@@ -119,25 +144,30 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
 
   async function askDoctor() {
     const detail = activeDetail.current;
-    if (!detail || !report || busy) return;
-    const doctorId = selectedDoctorId ?? grants[0]?.doctorId;
-    if (!doctorId || !grants.some(grant => grant.doctorId === doctorId)) {
-      setMessage("请先选择并授权要咨询的医生。"); return;
-    }
-    setBusy(true); setMessage("");
+    const text = question.trim();
+    if (!detail || !report || !chosenDoctor || !text || busy || sending.current === detail) return;
+    const payload = { reportId: report.id, doctorId: chosenDoctor.id, question: text };
+    const body = JSON.stringify(payload);
+    if (lastSubmission.current?.body !== body) lastSubmission.current = { body, key: crypto.randomUUID() };
+    const submission = lastSubmission.current;
+    sending.current = detail;
+    setBusy(true); setSubmissionError("");
     try {
-      const created = await api<Consultation>("/api/consultations", "POST", { reportId: report.id, doctorId, question: question.trim() });
+      const created = await api<Consultation>("/api/consultations/share-and-send", "POST", {
+        ...payload, submissionKey: submission.key, shareReport: true,
+      });
       if (activeDetail.current === detail) router.push(`/patient/messages?conversation=${created.id}`);
     } catch (error) {
-      if (activeDetail.current === detail) setMessage(error instanceof Error ? error.message : "咨询提交失败。");
+      if (activeDetail.current === detail) setSubmissionError(error instanceof Error ? error.message : "咨询提交失败。");
     } finally {
+      if (sending.current === detail) sending.current = null;
       if (activeDetail.current === detail) setBusy(false);
     }
   }
 
   const totalPages = Math.ceil((result?.total ?? 0) / (result?.size ?? 12));
-  return <section className="archive-workspace" aria-label="我的报告与授权">
-    <div className="archive-heading"><div><h2>我的报告与授权</h2><p>按条件查找历史报告，选择一份后查看完整内容、授权医生和提交咨询。</p></div><button type="button" onClick={() => setReload(value => value + 1)}>刷新报告</button></div>
+  return <section className={`archive-workspace ${styles.workspace}`} aria-label="我的报告与咨询">
+    <div className="archive-heading"><div><h2>我的报告与咨询</h2><p>选择一份报告查看记录，或直接向你选定的医生咨询。</p></div><button type="button" onClick={() => setReload(value => value + 1)}>刷新报告</button></div>
     <form className="archive-filters" onSubmit={search}>
       <label>报告编号<input type="number" min="1" placeholder="精确查找，例如 18" value={draftFilters.reportId} onChange={event => setDraftFilters(previous => ({ ...previous, reportId: event.target.value }))} /></label>
       <label>指标类别<select value={draftFilters.category} onChange={event => setDraftFilters(previous => ({ ...previous, category: event.target.value }))}><option value="">全部</option><option value="BP">血压</option><option value="GLUCOSE">血糖</option><option value="LIPID">血脂</option></select></label>
@@ -161,20 +191,47 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
         {!loadingDetail && !report && <p className="notice">选择左侧报告查看详情。</p>}
         {report && <>
           <div className="report-heading"><h2>{report.content.title ?? `报告 #${report.id}`}</h2><small>#{report.id} · {new Date(report.createdAt).toLocaleString("zh-CN")}</small></div>
-          <ReportContent report={report} />
-          {report.content.category === "BP" && <ReportKnowledge key={`knowledge-${report.id}`} reportId={report.id} />}
-          {report.content.category === "BP" && <ConsultationPreparation key={`preparation-${report.id}`} reportId={report.id} />}
-          {report.content.category === "BP" && <ReportToolAgent key={`tools-${report.id}`} reportId={report.id} />}
-          <ReportAssistant key={`assistant-${report.id}`} reportId={report.id} canFill={grants.length > 0} busy={busy} question={question} onFill={setQuestion} />
-          <p className="note">当前授权：{grants.length ? grants.map(grant => doctors.find(doctor => doctor.id === grant.doctorId)?.displayName ?? grant.doctorEmail).join("、") : "无"}</p>
-          <DoctorChooser report={report} allReports={contextReports.length ? contextReports : [report]} doctors={doctors} grants={grants} selectedId={selectedDoctorId} busy={busy} onSelect={setSelectedDoctorId} onGrant={doctor => action(() => api<Grant>(`/api/reports/${report.id}/grants`, "POST", { doctorEmail: doctor.email }), "授权成功，可以向这位医生提交咨询。")}
-            onGrantEmail={email => action(() => api<Grant>(`/api/reports/${report.id}/grants`, "POST", { doctorEmail: email }), "授权成功，可以向这位医生提交咨询。", granted => setSelectedDoctorId(granted.doctorId))} />
-          {grants.map(grant => <button className="secondary" key={grant.doctorId} disabled={busy} onClick={() => action(() => api<void>(`/api/reports/${report.id}/grants/${grant.doctorId}`, "DELETE"), "撤销成功。")}>撤销 {grant.doctorEmail} 的权限</button>)}
-          <div className="consultation-area"><h3>向医生发起消息</h3><p className="note">仅演示异步消息，不是实时问诊。留空将发送默认问候语；如有急症不适，请及时线下就医。</p>
-            {grants.length ? <div className="consultation-form"><textarea aria-label="咨询问题" maxLength={CONSULTATION_QUESTION_LIMIT} value={question} onChange={event => setQuestion(event.target.value)} placeholder="可填写想咨询的问题；留空则发送默认问候语" /><button disabled={busy} onClick={askDoctor}>提交咨询并打开消息</button></div>
-              : <p className="note">先授权医生查看这份报告，才能提交咨询请求。</p>}
-            {consultations.filter(item => item.reportId === report.id).map(item => <div className="consultation-item" key={item.id}><Link href={`/patient/messages?conversation=${item.id}`}>咨询 #{item.id} · {item.status === "OPEN" ? "待医生接受" : item.status === "CLAIMED" ? "医生已接受" : "查看消息"}</Link></div>)}
-          </div>
+          <section className="report-summary-card" aria-label="报告摘要">
+            <h3>报告摘要</h3>
+            <ReportContent report={report} />
+            <details className="report-extra-tools" key={report.id}
+              onToggle={event => { if (event.currentTarget.open) setOpenedToolsFor(report.id); }}>
+              <summary>详细解读与准备工具</summary>
+              {openedToolsFor === report.id && <>
+                {report.content.category === "BP" && <><ReportKnowledge reportId={report.id} />
+                  <ConsultationPreparation reportId={report.id} /><ReportToolAgent reportId={report.id} /></>}
+                <ReportAssistant reportId={report.id} canFill busy={busy} question={question} onFill={setQuestion} />
+              </>}
+            </details>
+          </section>
+          <section className="consultation-area" aria-label="咨询医生">
+            <h3>咨询医生</h3><p className="note">仅演示异步咨询，不是实时问诊。离线医生可以之后查看。</p>
+            <DoctorChooser key={report.id} report={report} doctors={doctors} selectedId={selectedDoctorId} busy={busy} onSelect={setSelectedDoctorId} />
+            <div className="consultation-prompts" role="group" aria-label="建议提问">
+              {starterQuestions(report.content.category).map(text => <button type="button" key={text} disabled={busy}
+                aria-pressed={question === text} onClick={() => setQuestion(text)}>{text}</button>)}
+            </div>
+            <label className="consultation-question">咨询问题
+              <textarea maxLength={CONSULTATION_QUESTION_LIMIT} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)}
+                placeholder="选一条问题，或在这里写自己的问题。发送前可以修改。" />
+            </label>
+            <div className="consultation-confirm">
+              <div><strong>{chosenDoctor ? `发送给：${chosenDoctor.displayName} · ${specialtyLabels[chosenDoctor.specialty]}` : "请选定一位医生"}</strong>
+                <p>发送时仅共享报告 #{report.id} 和上方问题，不会共享历史报告。</p></div>
+              <button type="button" disabled={busy || !chosenDoctor || !question.trim()} onClick={askDoctor}>共享本报告并发送</button>
+            </div>
+            {submissionError && <p role="alert" className="error-notice">{submissionError}</p>}
+            {consultations.filter(item => item.reportId === report.id).map(item =>
+              <div className="consultation-item consultation-share-row" key={item.id}>
+                <div><Link href={`/patient/messages?conversation=${item.id}`}>咨询 #{item.id} · {doctors.find(doctor => doctor.id === item.targetDoctorId)?.displayName ?? "咨询记录"}</Link>
+                  <p className="note" role="status">{item.shareStatus === "REVOKED" ? "本次共享已停止" : item.status === "OPEN" ? "待医生接受" : item.status === "CLOSED" ? "咨询已结束" : "查看消息"}</p></div>
+                {item.shareStatus === "SHARED" && <button type="button" disabled={busy} onClick={() => stopSharing(item.id)}>停止本次共享</button>}
+              </div>)}
+            {grants.length > 0 && <details className="report-extra-tools"><summary>旧版独立共享</summary>
+              <p className="note">仅管理更新前单独共享过的权限，不影响新咨询的单次共享。</p>
+              {grants.map(grant => <button className="secondary" key={grant.doctorId} disabled={busy} onClick={() => stopLegacySharing(grant.doctorId)}>停止向 {grant.doctorEmail} 的旧版共享</button>)}
+            </details>}
+          </section>
         </>}
       </div>
     </div>

@@ -93,13 +93,20 @@ public class ReportStore {
     }
 
     public List<Report> sharedWith(long doctorId) {
-        return jdbc.query("SELECT r.id, r.user_id, r.rule_set_version, r.report_json, r.created_at FROM assessment_report r JOIN report_access_grant g ON g.report_id=r.id WHERE g.doctor_id=? AND g.revoked_at IS NULL ORDER BY r.id DESC",
-            (rs, row) -> new Report(rs.getLong("id"), rs.getLong("user_id"), rs.getString("rule_set_version"), rs.getString("report_json"), rs.getTimestamp("created_at").toLocalDateTime()), doctorId);
+        return jdbc.query("""
+            SELECT r.id, r.user_id, r.rule_set_version, r.report_json, r.created_at FROM assessment_report r
+            WHERE EXISTS (SELECT 1 FROM report_access_grant g WHERE g.report_id=r.id AND g.doctor_id=? AND g.revoked_at IS NULL)
+               OR EXISTS (SELECT 1 FROM active_consultation_share s WHERE s.report_id=r.id AND s.doctor_id=?)
+            ORDER BY r.id DESC
+            """, (rs, row) -> new Report(rs.getLong("id"), rs.getLong("user_id"), rs.getString("rule_set_version"),
+            rs.getString("report_json"), rs.getTimestamp("created_at").toLocalDateTime()), doctorId, doctorId);
     }
 
     public boolean activeGrant(long reportId, long doctorId) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM report_access_grant WHERE report_id=? AND doctor_id=? AND revoked_at IS NULL", Integer.class, reportId, doctorId);
-        return count != null && count > 0;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM report_access_grant WHERE report_id=? AND doctor_id=? AND revoked_at IS NULL)
+                OR EXISTS (SELECT 1 FROM active_consultation_share WHERE report_id=? AND doctor_id=?)
+            """, Boolean.class, reportId, doctorId, reportId, doctorId));
     }
 
     public List<Long> activeDoctorIds(long reportId) {

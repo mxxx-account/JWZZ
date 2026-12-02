@@ -63,6 +63,7 @@ test("明确勾选后请求模型与咨询重点，切换报告重置选择且�
   await interceptDraft(page, recent, "MODEL", "USED");
   await interceptDraft(page, old, "TEMPLATE", "NOT_REQUESTED");
   await page.goto("/patient?view=reports");
+  await page.getByText("详细解读与准备工具", { exact: true }).click();
   const panel = assistant(page);
   const focus = panel.getByLabel("咨询重点");
   const consent = panel.getByRole("checkbox", { name: consentLabel });
@@ -76,13 +77,14 @@ test("明确勾选后请求模型与咨询重点，切换报告重置选择且�
   expect((await modelRequest).postDataJSON()).toEqual({ action: "PREPARE_CONSULTATION", focus: "COMPARISON", useModel: true });
   await expect(panel.getByText("Python 模型辅助", { exact: true })).toBeVisible();
   await expect(panel.getByRole("textbox", { name: "咨询草稿" })).toHaveValue("您好，想请您帮我看看这份记录。");
-  await expect(panel.getByRole("button", { name: "填入咨询草稿" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "填入咨询草稿" })).toBeEnabled();
 
   const consultations = await page.request.get(`${apiBase}/api/consultations`);
   expect(consultations.ok()).toBe(true);
   expect(await consultations.json()).toEqual([]);
 
   await page.locator(".archive-row").filter({ hasText: new RegExp(`#${old}(?!\\d)`) }).click();
+  await page.getByText("详细解读与准备工具", { exact: true }).click();
   await expect(panel.getByText("没有可比较的同条件历史记录，仅展示本次报告。")).toBeVisible();
   await expect(panel.getByText("Python 模型辅助", { exact: true })).toHaveCount(0);
   await expect(consent).not.toBeChecked();
@@ -99,6 +101,7 @@ test("模型关闭或不可用时显示原因，仍可使用和编辑本地草�
   const { recent } = await seedReports(page.request);
   await interceptDraft(page, recent, "TEMPLATE", "DISABLED");
   await page.goto("/patient?view=reports");
+  await page.getByText("详细解读与准备工具", { exact: true }).click();
   const panel = assistant(page);
   await panel.getByRole("checkbox", { name: consentLabel }).check();
   await panel.getByRole("button", { name: "生成咨询草稿" }).click();

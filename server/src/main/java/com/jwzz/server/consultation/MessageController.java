@@ -144,7 +144,7 @@ public class MessageController {
     private boolean patientCanSend(ConsultationStore.Consultation item) {
         if (item.status().equals("CLOSED")) return false;
         return item.targetDoctorId() == null ? !reports.activeDoctorIds(item.reportId()).isEmpty()
-            : reports.activeGrant(item.reportId(), item.targetDoctorId());
+            : consultations.findForDoctor(item.id(), item.targetDoctorId()).isPresent();
     }
 
     private ConsultationStore.Consultation accessible(long id, UserStore.User user, boolean doctor) {

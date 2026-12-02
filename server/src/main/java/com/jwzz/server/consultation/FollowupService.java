@@ -56,7 +56,7 @@ public class FollowupService {
     public ChatPage<Summary> page(UserStore.User actor,Long before,int size) {
         ChatPage.validate(before,null,size);
         if(!Set.of("USER","DOCTOR").contains(actor.role())) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-        String where=actor.role().equals("USER")?"c.user_id=?":"c.claimed_doctor_id=? AND EXISTS (SELECT 1 FROM report_access_grant g WHERE g.report_id=c.report_id AND g.doctor_id=c.claimed_doctor_id AND g.revoked_at IS NULL)";
+        String where=actor.role().equals("USER")?"c.user_id=?":"c.claimed_doctor_id=? AND EXISTS (SELECT 1 FROM active_consultation_share s WHERE s.consultation_id=c.id AND s.doctor_id=c.claimed_doctor_id)";
         var args=new ArrayList<Object>();args.add(actor.id());if(before!=null)args.add(before);args.add(size+1);
         return ChatPage.of(db.query("SELECT c.id,c.report_id,x.summary,x.closed_at FROM consultation_request c JOIN consultation_closure x ON x.consultation_id=c.id WHERE "+where+(before==null?"":" AND c.id<?")+" ORDER BY c.id DESC LIMIT ?",
             (rs,n)->new Summary(rs.getLong("id"),rs.getLong("report_id"),rs.getString("summary"),rs.getTimestamp("closed_at").toLocalDateTime()),args.toArray()),size,false);

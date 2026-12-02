@@ -1,5 +1,6 @@
 package com.jwzz.server.consultation;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.jwzz.server.auth.UserStore;
 import com.jwzz.server.auth.DoctorDirectoryStore;
 import com.jwzz.server.common.RequestRateLimiter;
@@ -8,11 +9,14 @@ import com.jwzz.server.notification.NotificationOutbox;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.security.Principal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,6 +30,10 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api")
 public class ConsultationController {
     public record CreateRequest(@NotNull Long reportId, Long doctorId, @Size(max = 1000) String question) {}
+    public record SharedRequest(@NotNull Long reportId, @NotNull Long doctorId,
+                                @NotBlank @Size(max = 1000) String question,
+                                @NotBlank @Pattern(regexp = "[A-Za-z0-9-]{16,64}") String submissionKey,
+                                JsonNode shareReport) {}
     public record ReplyRequest(@NotBlank @Size(min = 10, max = 2000) String answer) {}
 
     private final UserStore users;
@@ -71,9 +79,50 @@ public class ConsultationController {
         if (doctors.find(doctorId).isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         limiter.check("consultation-create", userId, 5);
         var created = consultations.create(report.id(), userId, doctorId, question);
-        messages.add(created.id(), userId, question);
-        outbox.enqueue("consultation:"+created.id()+":submitted",NotificationOutbox.Type.CONSULTATION_SUBMITTED,doctorId,created.id());
+        addFirstMessage(created);
         return created;
+    }
+
+    @PostMapping("/consultations/share-and-send")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ConsultationStore.Consultation shareAndSend(@Valid @RequestBody SharedRequest request, Principal principal) {
+        if (request.shareReport() == null || !request.shareReport().isBoolean() || !request.shareReport().booleanValue())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请确认共享本报告并发送。");
+        long userId = current(principal).id();
+        reports.findOwnedById(userId, request.reportId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        String question = request.question().trim();
+        // Same sender serializes retry checks even if a stale key is reused on another report.
+        consultations.lockSubmissionOwner(userId);
+        var previous = consultations.findBySubmission(userId, request.submissionKey());
+        if (previous.isPresent()) {
+            var existing = previous.get();
+            if (existing.reportId() != request.reportId() || !request.doctorId().equals(existing.targetDoctorId())
+                || !existing.question().equals(question))
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "提交编号已用于其他咨询。");
+            return existing;
+        }
+        if (doctors.find(request.doctorId()).isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到所选医生。");
+        limiter.check("consultation-create", userId, 5);
+        var created = consultations.createShared(request.reportId(), userId, request.doctorId(), question, request.submissionKey());
+        addFirstMessage(created);
+        return created;
+    }
+
+    @DeleteMapping("/consultations/{id}/share")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void stopSharing(@PathVariable long id, Principal principal) {
+        long userId = current(principal).id();
+        var item = consultations.findLocked(id).filter(c -> c.userId() == userId && !c.shareStatus().equals("LEGACY"))
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        consultations.revokeShare(item.id(), userId);
+    }
+
+    private void addFirstMessage(ConsultationStore.Consultation item) {
+        messages.add(item.id(), item.userId(), item.question());
+        outbox.enqueue("consultation:" + item.id() + ":submitted", NotificationOutbox.Type.CONSULTATION_SUBMITTED,
+            item.targetDoctorId(), item.id());
     }
 
     @GetMapping("/doctor/consultations")

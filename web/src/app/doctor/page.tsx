@@ -76,7 +76,7 @@ export default function DoctorPage() {
     <p className="lead">当前医生账号仅用于项目演示，不代表执业资质已核验或真实在线诊疗服务。</p>
     <button onClick={refresh}>刷新待咨询列表</button>
     {message && <p role="status" className="notice">{message}</p>}
-    <p className="note">用户授权并提交咨询后，报告与附带消息会出现在这里。接受后进入消息页继续交流；仅授权、尚未提交咨询的报告不会列入待咨询。</p>
+    <p className="note">用户共享报告并发送咨询后，报告和附带问题会出现在这里。接受后进入消息页继续交流；未发送的草稿不会出现。</p>
     {pending.length === 0 && <p className="notice">目前没有待接受的咨询。</p>}
     <div className="report-list">{pending.map(item => {
       const report = reportById.get(item.reportId);

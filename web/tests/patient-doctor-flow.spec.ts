@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expectChatPanelsScrollable } from "./chat-layout";
 
-test("患者录入、生成报告、授权咨询，医生接单回复，撤销授权", async ({ page, browser }) => {
+test("患者录入、生成报告并一次发送，医生接单回复，可停止单次共享", async ({ page, browser }) => {
   test.setTimeout(120_000);
   const doctorPassword = process.env.DEMO_DOCTOR_PASSWORD;
   test.skip(!doctorPassword, "先在运行测试的终端加载 server/.env.local.ps1");
@@ -53,25 +53,22 @@ test("患者录入、生成报告、授权咨询，医生接单回复，撤销�
     await expect(report.locator(".doctor-option").last()).toHaveAttribute("aria-pressed", "true");
   }
   await page.getByLabel("指标类别").selectOption("GLUCOSE");
-  await page.getByRole("button", { name: "查找报告" }).click();
+  await page.getByRole("button", { name: "查找报告", exact: true }).click();
   await expect(page.locator(".archive-row")).toHaveCount(0);
   await page.getByRole("button", { name: "清空筛选" }).click();
   await expect(page.locator(".archive-row")).toHaveCount(1);
   await page.getByLabel("报告编号").fill(reportId!);
   await page.getByLabel("排序").selectOption("OLDEST");
-  await page.getByRole("button", { name: "查找报告" }).click();
+  await page.getByRole("button", { name: "查找报告", exact: true }).click();
   await expect(page.locator(".archive-row")).toContainText(`#${reportId}`);
   await expect(report.getByLabel("医生在线状态")).toBeVisible();
   await report.getByLabel("医生在线状态").selectOption("OFFLINE");
   await report.getByLabel("医生在线状态").selectOption("ALL");
   await report.locator(".doctor-option").filter({ hasText: "李华医生（演示）" }).click();
   await expect(report.locator(".doctor-option").filter({ hasText: "李华医生（演示）" })).toContainText("doctor.cardiology@jwzz.local");
-  await report.getByRole("button", { name: "授权 李华医生（演示） 查看此报告" }).click();
-  await expect(report.getByText("当前授权：李华医生（演示）")).toBeVisible();
-  await report.getByLabel("通过医生账号（邮箱）授权").fill("doctor.cardiology@jwzz.local");
-  await report.getByRole("button", { name: "授权此医生", exact: true }).click();
-  await expect(report.getByText("当前授权：李华医生（演示）")).toBeVisible();
-  await report.getByRole("button", { name: "提交咨询并打开消息" }).click();
+  await expect(report.getByText("发送给：李华医生（演示） · 心血管内科")).toBeVisible();
+  await report.getByRole("textbox", { name: "咨询问题" }).fill("您好，请帮我看看我的指标报告！");
+  await report.getByRole("button", { name: "共享本报告并发送" }).click();
   await expect(page).toHaveURL(/\/patient\/messages\?conversation=\d+/);
   const conversationId = new URL(page.url()).searchParams.get("conversation");
   await expect(page.locator(".chat-bubble").first()).toHaveText("您好，请帮我看看我的指标报告！");
@@ -103,8 +100,10 @@ test("患者录入、生成报告、授权咨询，医生接单回复，撤销�
     await expect(page.locator(".chat-bubble").filter({ hasText: "请整理测量记录，再与线下医生核对。" })).toBeVisible();
 
     await page.goto("/patient?view=reports");
-    await expect(report.getByRole("button", { name: "提交咨询并打开消息" })).toBeVisible();
-    await report.getByRole("button", { name: "提交咨询并打开消息" }).click();
+    await expect(report.getByRole("button", { name: "共享本报告并发送" })).toBeDisabled();
+    await report.locator(".doctor-option").filter({ hasText: "李华医生（演示）" }).click();
+    await report.getByRole("group", { name: "建议提问" }).getByRole("button").first().click();
+    await report.getByRole("button", { name: "共享本报告并发送" }).click();
     await expect(page).toHaveURL(/\/patient\/messages\?conversation=\d+/);
     const secondId = new URL(page.url()).searchParams.get("conversation");
     expect(secondId).not.toBe(conversationId);
@@ -124,9 +123,12 @@ test("患者录入、生成报告、授权咨询，医生接单回复，撤销�
     await expect(newConversation.locator(".chat-meta b")).toHaveCount(0);
 
     await page.goto("/patient?view=reports");
-    await expect(report.getByRole("button", { name: /撤销 doctor\.cardiology@jwzz\.local 的权限/ })).toBeVisible();
-    await report.getByRole("button", { name: /撤销 doctor\.cardiology@jwzz\.local 的权限/ }).click();
-    await expect(report.getByText("当前授权：无")).toBeVisible();
+    const firstShare = report.locator(".consultation-item").filter({ has: page.getByRole("link", { name: new RegExp(`咨询 #${conversationId} ·`) }) });
+    await firstShare.getByRole("button", { name: "停止本次共享" }).click();
+    await expect(firstShare.getByText("本次共享已停止")).toBeVisible();
+    await expect(newConversation).toBeVisible();
+    await report.locator(".consultation-item").filter({ has: page.getByRole("link", { name: new RegExp(`咨询 #${secondId} ·`) }) })
+      .getByRole("button", { name: "停止本次共享" }).click();
     await expect(doctor.locator(".chat-conversation").filter({ hasText: email })).toHaveCount(0, { timeout: 15_000 });
   } finally {
     if (doctorContext.browser()?.isConnected()) await doctorContext.close();
@@ -169,7 +171,7 @@ test("用户工作区可在窄屏切换四项功能并查找历史报告", async
   for (const [label, expected] of [
     ["最近录入", ".history-section"],
     ["同类指标趋势", ".patient-main > .history-section"],
-    ["我的报告与授权", ".archive-workspace"],
+    ["我的报告与咨询", ".archive-workspace"],
   ]) {
     await page.getByRole("button", { name: new RegExp(label) }).click();
     await expect(page.locator(expected)).toBeVisible();
@@ -213,11 +215,11 @@ test("医生首页已打开时，新待咨询报告自动出现", async ({ page,
     const reportId = (await report.locator(".report-heading small").textContent())?.match(/#(\d+)/)?.[1];
     expect(reportId).toBeTruthy();
     await expect(doctor.locator(`.report-list > article[data-report-id="${reportId}"]`)).toHaveCount(0);
-    await report.getByLabel("通过医生账号（邮箱）授权").fill("doctor.cardiology@jwzz.local");
-    await report.getByRole("button", { name: "授权此医生", exact: true }).click();
-    await expect(report.getByText("当前授权：李华医生（演示）")).toBeVisible();
+    await report.getByLabel("查找医生").fill("doctor.cardiology@jwzz.local");
+    await report.locator(".doctor-option").filter({ hasText: "doctor.cardiology@jwzz.local" }).click();
+    await report.getByRole("group", { name: "建议提问" }).getByRole("button").first().click();
     await expect(doctor.locator(`.report-list > article[data-report-id="${reportId}"]`)).toHaveCount(0);
-    await report.getByRole("button", { name: "提交咨询并打开消息" }).click();
+    await report.getByRole("button", { name: "共享本报告并发送" }).click();
     await expect(page).toHaveURL(/\/patient\/messages\?conversation=\d+/);
     await expect(doctor.locator(`.report-list > article[data-report-id="${reportId}"]`)).toBeVisible({ timeout: 20_000 });
   } finally {

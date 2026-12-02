@@ -1,0 +1,41 @@
+.workspace :global(.report-summary-card) {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid #dce7ed;
+  border-radius: 12px;
+}
+.workspace :global(.report-summary-card) > h3 { margin: 0; }
+.workspace :global(.report-extra-tools) { margin-top: 12px; }
+.workspace :global(.report-extra-tools) summary { color: #126a69; font-weight: 650; cursor: pointer; }
+.workspace :global(.consultation-doctor-filters) { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
+.workspace :global(.consultation-doctor-filters) label { display: grid; gap: 4px; min-width: 0; }
+.workspace :global(.consultation-doctor-filters) input { width: 100%; }
+.workspace :global(.consultation-prompts) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.workspace :global(.consultation-prompts) button {
+  background: #edf6f5;
+  color: #235758;
+  text-align: left;
+  border: 1px solid #dcebe9;
+}
+.workspace :global(.consultation-prompts) button[aria-pressed="true"] { border-color: #126a69; background: #ddf2ee; }
+.workspace :global(.consultation-question) { display: grid; gap: 5px; font-weight: 650; }
+.workspace :global(.consultation-question) textarea {
+  min-height: 84px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #acc4ca;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.workspace :global(.consultation-confirm), .workspace :global(.consultation-share-row) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.workspace :global(.consultation-confirm) { margin-top: 12px; border-radius: 10px; background: #edf7f5; padding: 12px; }
+.workspace :global(.consultation-confirm) p { margin: 4px 0 0; color: #4a646f; }
+.workspace :global(.consultation-share-row) button { background: #e0efec; color: #175553; }
