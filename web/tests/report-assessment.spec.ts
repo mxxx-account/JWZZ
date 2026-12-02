@@ -113,6 +113,18 @@ test("报告列表顶部按状态筛选整个档案，清空后显示全部", as
   const attentionRow = list.locator(".archive-row").filter({ hasText: new RegExp(`#${attention}(?!\\d)`) });
   const missingRow = list.locator(".archive-row").filter({ hasText: new RegExp(`#${missing}(?!\\d)`) });
   await expect(group.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+  for (const width of [1280, 1024, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    const layout = await group.evaluate(element => ({
+      tops: [...element.querySelectorAll("button")].map(button => Math.round(button.getBoundingClientRect().top)),
+      contentWidth: element.scrollWidth,
+      visibleWidth: element.clientWidth,
+    }));
+    expect(layout.tops, `四个按钮在 ${width}px 下处于同一行`).toHaveLength(4);
+    expect(new Set(layout.tops).size).toBe(1);
+    expect(layout.contentWidth).toBeLessThanOrEqual(layout.visibleWidth);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(list.locator(".archive-list-head")).toHaveText("找到 14 份报告");
   await expect(attentionRow).toHaveCount(0);
   await group.getByRole("button", { name: "需要关注", exact: true }).click();
