@@ -15,7 +15,8 @@ import org.springframework.web.server.ResponseStatusException;
 class ReportAiAnalysis {
     static final String CONSENT_VERSION = "deepseek-report-v1";
     record Preference(boolean available, boolean decided, boolean enabled, String consentVersion) {}
-    record View(long reportId, String status, String content, String model, String ruleVersion, LocalDateTime finishedAt) {}
+    record View(long reportId, String status, String content, ReportAiPlan.Detail detail,
+                String model, String ruleVersion, LocalDateTime finishedAt) {}
     private record Consent(boolean enabled, String version, long revision) {
         boolean active() { return enabled && CONSENT_VERSION.equals(version); }
     }
@@ -56,7 +57,7 @@ class ReportAiAnalysis {
                 """, allow, version, userId);
             if (!allow || !before.version().equals(version)) {
                 jdbc.update("""
-                    UPDATE report_ai_analysis SET status='CANCELLED',content=NULL,model=NULL,finished_at=CURRENT_TIMESTAMP(6)
+                    UPDATE report_ai_analysis SET status='CANCELLED',content=NULL,detail_json=NULL,model=NULL,finished_at=CURRENT_TIMESTAMP(6)
                     WHERE user_id=? AND status<>'CANCELLED'
                     """, userId);
             }
@@ -82,10 +83,24 @@ class ReportAiAnalysis {
         var report = reports.findOwnedById(userId, reportId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         return jdbc.query("""
-            SELECT status,content,model,rule_version,finished_at FROM report_ai_analysis WHERE report_id=? AND user_id=?
-            """, (row, n) -> new View(reportId, row.getString(1), row.getString(2), row.getString(3), row.getString(4),
-                row.getObject(5, LocalDateTime.class)), reportId, userId).stream().findFirst()
-            .orElseGet(() -> new View(reportId, enabled ? "NOT_REQUESTED" : "DISABLED", null, null, report.ruleVersion(), null));
+            SELECT status,content,detail_json,model,rule_version,finished_at FROM report_ai_analysis WHERE report_id=? AND user_id=?
+            """, (row, n) -> {
+                var detail = decodeDetail(row.getString("detail_json"));
+                var text = detail == null ? row.getString("content") : detail.why();
+                String state = row.getString("status");
+                return new View(reportId, "DONE".equals(state) && text == null ? "FAILED" : state, text, detail,
+                    row.getString("model"), row.getString("rule_version"), row.getObject("finished_at", LocalDateTime.class));
+            }, reportId, userId).stream().findFirst()
+            .orElseGet(() -> new View(reportId, enabled ? "NOT_REQUESTED" : "DISABLED", null, null, null, report.ruleVersion(), null));
+    }
+
+    private ReportAiPlan.Detail decodeDetail(String text) {
+        if (text == null) return null;
+        try {
+            return ReportAiPlan.detail(mapper.readTree(text)).orElse(null);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            return null;
+        }
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -130,7 +145,8 @@ class ReportAiAnalysis {
                 .map(ReportAssessmentSummary.Coverage::code).toList();
             return Optional.of(new ReportAiPlan.Input(recorded.category(), recorded.context(), summary.status(),
                 recorded.values().stream().map(value -> new ReportAiPlan.Reading(value.code(),
-                    value.value().stripTrailingZeros().toPlainString(), value.unit(), assessed.contains(value.code()))).toList()));
+                    value.value().stripTrailingZeros().toPlainString(), value.unit(), assessed.contains(value.code()))).toList(),
+                summary.evidence().stream().map(e -> new ReportAiPlan.Evidence(e.label(), e.applicability())).toList()));
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
             return Optional.empty();
         }
@@ -139,11 +155,12 @@ class ReportAiAnalysis {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finish(Job job, Optional<ReportAiPlan.Plan> plan) {
         boolean allowed = authorized(job, true);
-        var text = allowed ? plan.flatMap(result -> input(job).map(input -> ReportAiPlan.render(result, input))) : Optional.<String>empty();
+        var saved = allowed ? plan : Optional.<ReportAiPlan.Plan>empty();
         jdbc.update("""
-            UPDATE report_ai_analysis SET status=?,content=?,model=?,finished_at=CURRENT_TIMESTAMP(6)
+            UPDATE report_ai_analysis SET status=?,content=NULL,detail_json=?,model=?,finished_at=CURRENT_TIMESTAMP(6)
             WHERE report_id=? AND status='RUNNING'
-            """, !allowed ? "CANCELLED" : text.isPresent() ? "DONE" : "FAILED", text.orElse(null),
-            text.isPresent() ? plan.orElseThrow().model() : null, job.reportId());
+            """, !allowed ? "CANCELLED" : saved.isPresent() ? "DONE" : "FAILED",
+            saved.map(result -> mapper.valueToTree(result.detail()).toString()).orElse(null),
+            saved.map(ReportAiPlan.Plan::model).orElse(null), job.reportId());
     }
 }

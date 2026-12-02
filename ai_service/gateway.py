@@ -188,20 +188,22 @@ class ChatCompletionsProvider:
     def analyze(self, panel: dict[str, object]) -> dict[str, object]:
         if not self.supports_report_analysis:
             raise ProviderError()
-        result = self._choose(report_analysis.PROMPT, panel, lambda data: report_analysis.validate_plan(data, panel))
+        result = self._choose(report_analysis.PROMPT, panel, report_analysis.validate_analysis,
+                              max_tokens=1400, max_bytes=14_000, timeout=max(self.timeout, 18.0))
         return {**result, "model": self.model}
 
     def _choose(self, prompt: str, context: dict[str, object],
-                validate: Callable[[object], dict[str, object]]) -> dict[str, object]:
+                validate: Callable[[object], dict[str, object]], *,
+                max_tokens: int = 256, max_bytes: int = MAX_CHOICES_BYTES, timeout: float | None = None) -> dict[str, object]:
         payload = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": json.dumps(context, separators=(",", ":"))},
+                {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))},
             ],
             "response_format": {"type": "json_object"},
             "stream": False,
-            "max_tokens": 256,
+            "max_tokens": max_tokens,
         }
         if self.is_deepseek:
             payload["thinking"] = {"type": "disabled"}
@@ -210,7 +212,7 @@ class ChatCompletionsProvider:
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
         )
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
+            with self.opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                 raw = response.read(RESPONSE_LIMIT + 1)
             if len(raw) > RESPONSE_LIMIT:
                 raise ProviderError()
@@ -222,7 +224,7 @@ class ChatCompletionsProvider:
             if choice["finish_reason"] != "stop":
                 raise ProviderError()
             content = choice["message"]["content"]
-            if not isinstance(content, str) or not content.strip() or len(content.encode("utf-8")) > MAX_CHOICES_BYTES:
+            if not isinstance(content, str) or not content.strip() or len(content.encode("utf-8")) > max_bytes:
                 raise ProviderError()
             return validate(parse_json(content))
         except HTTPError as error:
@@ -285,7 +287,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         pass
 
     def _json(self, status: int, data: dict[str, object]):
-        raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         with suppress(OSError):
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -320,7 +322,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "invalid_length"})
             return
         length = int(lengths[0])
-        if length > REQUEST_LIMIT:
+        if length > (4096 if self.path == "/v1/report-analysis" else REQUEST_LIMIT):
             self._json(413, {"error": "body_too_large"})
             return
         try:

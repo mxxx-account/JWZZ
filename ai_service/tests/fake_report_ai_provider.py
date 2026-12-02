@@ -41,7 +41,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {})
             return
         self.calls[value] += 1
-        plan = {"highlights": [first["code"]], "next": "VERIFY_READING"}
+        names = {"systolic_bp": "收缩压", "blood_glucose": "血糖", "ldl_cholesterol": "LDL 胆固醇"}
+        name = names.get(first["code"], "本项指标")
+        plan = {
+            "why": f"{name} {value} {first['unit']} 是本次记录的读数。请结合本次规则的覆盖范围理解，单次数据不能给出诊断。",
+            "additionalInfo": f"带上{name}的原始记录，核对测量条件和单位；如果还有同条件的记录，可以一起提供给医生。",
+            "questions": [f"您好，这次{name}的结果需要结合哪些测量信息一起看？", f"我需要整理哪些以往的{name}记录？"],
+        }
         if value == "5.55":
             plan["text"] = "invalid payload must not be displayed"
         self.reply(200, {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(plan)}}]})

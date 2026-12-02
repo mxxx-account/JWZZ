@@ -132,7 +132,7 @@ class GatewayTest(unittest.TestCase):
         panel = {"category": "LIPID", "context": "FASTING", "ruleStatus": "ATTENTION", "readings": [
             {"code": "triglycerides", "value": "3.125", "unit": "mmol/L", "assessed": True},
             {"code": "ldl_cholesterol", "value": "2.3", "unit": "mmol/L", "assessed": False},
-        ]}
+        ], "ruleEvidence": [{"label": "甘油三酯触发参考提示", "applicability": "实验室血脂检查"}]}
         path = "/v1/report-analysis"
         self.assertEqual(self.call(panel, path=path)[0], 404)
         self.gateway.report_analysis_enabled = True
@@ -140,13 +140,23 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(self.call({**panel, "email": "demo@example.invalid"}, path=path)[0], 400)
         self.assertEqual(self.call({**panel, "readings": [{**panel["readings"][0], "value": "2; other text"}]}, path=path)[0], 400)
         self.assertEqual(self.upstream.calls, [])
-        self.upstream.answer('{"highlights":["triglycerides"],"next":"VERIFY_READING"}')
+        detail = {
+            "why": "甘油三酯的数值触发了现有参考提示；这次规则未评估 LDL，不能判断它正常或异常。\n"
+                   + "这里补充本次读数、检测条件和已评估范围需要怎样结合理解。" * 13,
+            "additionalInfo": "可以准备原始化验单和以往同条件检查，帮助医生了解读数是否持续变化。",
+            "questions": ["这次甘油三酯结果主要需要核对什么？", "我需要提供之前的哪些血脂记录？"],
+        }
+        self.upstream.answer(json.dumps(detail))
         status, _, result = self.call(panel, path=path)
         self.assertEqual(status, 200)
-        self.assertEqual(result, {"highlights": ["triglycerides"], "next": "VERIFY_READING", "model": "fake-chat"})
+        self.assertEqual(result, {**detail, "model": "fake-chat"})
         self.assertEqual(json.loads(self.upstream.calls[0][2]["messages"][1]["content"]), panel)
+        self.assertEqual(self.upstream.calls[0][2]["max_tokens"], 1400)
         for invalid in ['{"highlights":["hba1c"],"next":"VERIFY_READING"}',
-                        '{"highlights":["triglycerides"],"next":"VERIFY_READING","text":"unsafe"}']:
+                        json.dumps({**detail, "text": "extra"}),
+                        json.dumps({**detail, "why": "这份报告表示你已确诊。"}),
+                        json.dumps({**detail, "questions": [""]}),
+                        json.dumps({**detail, "questions": [detail["questions"][0]] * 2})]:
             self.upstream.answer(invalid)
             self.assertEqual(self.call(panel, path=path)[0], 502)
 

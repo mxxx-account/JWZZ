@@ -75,20 +75,24 @@ class ReportDraftModelGateway {
 
     Optional<ReportAiPlan.Plan> analyze(ReportAiPlan.Input input) {
         URI target = endpoint == null ? null : endpoint.resolve("/v1/report-analysis");
-        return requestJson(target, input).flatMap(json -> ReportAiPlan.read(json, input));
+        return requestJson(target, input, 22_000, 16_384).flatMap(ReportAiPlan::read);
     }
 
     private Optional<JsonNode> requestJson(URI target, Object input) {
+        return requestJson(target, input, timeoutMillis, MAX_RESPONSE_BYTES);
+    }
+
+    private Optional<JsonNode> requestJson(URI target, Object input, int budgetMs, int responseLimit) {
         if (target == null || !sharedToken.matches("[A-Za-z0-9._~+/=-]{1,256}") || !slots.tryAcquire())
             return Optional.empty();
         CompletableFuture<HttpResponse<byte[]>> pending = null;
         try {
-            var request = HttpRequest.newBuilder(target).timeout(Duration.ofMillis(timeoutMillis))
+            var request = HttpRequest.newBuilder(target).timeout(Duration.ofMillis(budgetMs))
                 .header("Content-Type", "application/json").header("Accept", "application/json")
                 .header("Authorization", "Bearer " + sharedToken)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(input))).build();
-            pending = client.sendAsync(request, ignored -> new BoundedBody());
-            var response = pending.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            pending = client.sendAsync(request, ignored -> new BoundedBody(responseLimit));
+            var response = pending.get(budgetMs, TimeUnit.MILLISECONDS);
             String contentType = response.headers().firstValue("Content-Type").orElse("");
             if (response.statusCode() != 200 || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].trim()))
                 return Optional.empty();
@@ -135,7 +139,9 @@ class ReportDraftModelGateway {
     private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
         private final CompletableFuture<byte[]> result = new CompletableFuture<>();
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final int limit;
         private Flow.Subscription subscription;
+        BoundedBody(int limit) { this.limit = limit; }
         @Override public CompletionStage<byte[]> getBody() { return result; }
         @Override public void onSubscribe(Flow.Subscription subscription) {
             this.subscription = subscription;
@@ -143,7 +149,7 @@ class ReportDraftModelGateway {
         }
         @Override public void onNext(List<ByteBuffer> chunks) {
             for (ByteBuffer chunk : chunks) {
-                if (chunk.remaining() > MAX_RESPONSE_BYTES - bytes.size()) {
+                if (chunk.remaining() > limit - bytes.size()) {
                     subscription.cancel();
                     result.completeExceptionally(new IOException("Model bridge response is too large"));
                     return;

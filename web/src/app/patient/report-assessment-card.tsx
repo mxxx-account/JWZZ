@@ -51,7 +51,9 @@ type Summary = {
 };
 const nameList = (codes: string[]) => codes.map(code => labels[code] ?? code).join("、");
 
-export function ReportAssessmentCard({ report, onViewTrends }: { report: Report; onViewTrends: () => void }) {
+export function ReportAssessmentCard({ report, onViewTrends, onUseQuestion, busy }: {
+  report: Report; onViewTrends: () => void; onUseQuestion: (question: string) => void; busy: boolean;
+}) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -76,7 +78,8 @@ export function ReportAssessmentCard({ report, onViewTrends }: { report: Report;
           {summary.draftPreview && <span className="note">研发演示 · 规则待临床审核</span>}
         </div>
         {summary.reason && <p>{reasons[summary.reason]}</p>}
-        <ReportAiReadout reportId={report.id} fallback={<p className="note">{outcome.context}</p>} />
+        <ReportAiReadout reportId={report.id} ruleStatus={summary.status} fallback={<p className="note">{outcome.context}</p>}
+          onUseQuestion={onUseQuestion} busy={busy} />
         {summary.coverage.length > 0 && <dl className={styles.coverage}>
           <div><dt>已检查的记录</dt><dd>{assessed.length ? nameList(assessed) : "无"}</dd></div>
           <div><dt>未评估的记录</dt><dd>{unassessed.length ? nameList(unassessed) : "无（仅限本报告已填项目）"}</dd></div>

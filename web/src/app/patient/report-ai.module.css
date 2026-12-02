@@ -15,5 +15,13 @@
 .readout strong { color: #145c5f; }
 .readout p { margin: 5px 0; }
 .readout small { color: #496674; }
+.sections { display: grid; gap: 12px; margin: 8px 0; }
+.sections h4 { margin: 0; color: #1a4954; font-size: 0.96rem; }
+.sections p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sections ul { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 6px; }
+.sections li { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; }
+.sections li span { flex: 1 1 210px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sections .quiet { padding: 4px 9px; color: #175553; background: #dcefeb; font-size: 0.82rem; }
+.sourceNote { display: block; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
 .links .link { padding: 2px 0; color: #176164; background: transparent; font-size: 0.85rem; text-decoration: underline; }

@@ -10,6 +10,7 @@ type Analysis = {
   reportId: number;
   status: "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "CANCELLED" | "NOT_REQUESTED" | "DISABLED";
   content: string | null;
+  detail?: { why: string; additionalInfo: string; questions: string[] } | null;
   model: string | null;
   ruleVersion: string;
   finishedAt: string | null;
@@ -112,7 +113,11 @@ export function useReportAiConsent() {
   return { beforeGenerate, open: openSettings, revision, consentDialog };
 }
 
-export function ReportAiReadout({ reportId, fallback }: { reportId: number; fallback: ReactNode }) {
+export function ReportAiReadout({ reportId, fallback, ruleStatus, onUseQuestion, busy }: {
+  reportId: number; fallback: ReactNode;
+  ruleStatus: "ATTENTION" | "NO_FLAG_IN_REVIEWED_ITEMS" | "INSUFFICIENT";
+  onUseQuestion: (value: string) => void; busy: boolean;
+}) {
   const revision = useContext(ReportAiSettings);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -140,12 +145,24 @@ export function ReportAiReadout({ reportId, fallback }: { reportId: number; fall
   }, [reportId, attempt, revision]);
 
   const pending = analysis?.status === "QUEUED" || analysis?.status === "RUNNING";
-  const done = analysis?.status === "DONE" && analysis.content;
+  const done = analysis?.status === "DONE" && (analysis.detail || analysis.content);
+  const title = ruleStatus === "ATTENTION" ? "为什么值得关注"
+    : ruleStatus === "NO_FLAG_IN_REVIEWED_ITEMS" ? "这次未见提示意味着什么" : "为什么暂不能判断";
   return <div className={styles.readout} aria-label="AI 辅助解读">
     {done ? <>
       <strong>AI 辅助解读</strong>
-      <p>{analysis.content}</p>
-      <small>DeepSeek 辅助整理 · 规则版本 {analysis.ruleVersion} · 不作为诊断依据</small>
+      {analysis.detail ? <div className={styles.sections}>
+        <section><h4>{title}</h4><p>{analysis.detail.why}</p></section>
+        <section><h4>还需要结合什么信息</h4><p>{analysis.detail.additionalInfo}</p></section>
+        <section><h4>可以问医生什么</h4>
+          <ul>{analysis.detail.questions.map(question => <li key={question}>
+            <span>{question}</span>
+            <button type="button" className={styles.quiet} disabled={busy}
+              onClick={() => onUseQuestion(question)}>填入咨询</button>
+          </li>)}</ul>
+        </section>
+      </div> : <><p>{analysis.content}</p><small>这份报告保存的是旧版简要解读。</small></>}
+      <small className={styles.sourceNote}>DeepSeek 生成 · 对照规则版本 {analysis.ruleVersion} · 不作为诊断依据</small>
     </> : <>
       {pending && !unavailable && <p role="status">{checkLater ? "AI 解读仍在等待，可稍后查看。" : "正在生成 AI 解读…"}</p>}
       {(analysis?.status === "FAILED" || (analysis && unavailable)) && <p className="note">AI 解读暂不可用，以下为规则说明。</p>}

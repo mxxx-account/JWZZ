@@ -227,7 +227,13 @@ export function ReportArchive({ refreshKey, focusId, onViewTrends }: {
           <div className="report-heading"><h2>{report.content.title ?? `报告 #${report.id}`}</h2><small>#{report.id} · {new Date(report.createdAt).toLocaleString("zh-CN")}</small></div>
           <section className="report-summary-card" aria-label="报告摘要">
             <h3>报告摘要</h3>
-            <ReportAssessmentCard key={`assessment-${report.id}`} report={report} onViewTrends={onViewTrends} />
+            <ReportAssessmentCard key={`assessment-${report.id}`} report={report} onViewTrends={onViewTrends} busy={busy}
+              onUseQuestion={text => {
+                setQuestion(text);
+                const target = document.getElementById(`consultation-report-${report.id}`);
+                target?.scrollIntoView({ block: "start" });
+                target?.querySelector("textarea")?.focus({ preventScroll: true });
+              }} />
             <details className="report-extra-tools" key={`tools-${report.id}`}
               onToggle={event => { if (event.currentTarget.open) setOpenedToolsFor(report.id); }}>
               <summary>详细解读与准备工具</summary>
