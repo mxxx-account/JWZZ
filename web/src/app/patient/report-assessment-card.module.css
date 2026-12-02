@@ -1,0 +1,17 @@
+.assessment { display: grid; gap: 12px; margin-top: 12px; overflow-wrap: anywhere; }
+.readout { padding: 12px; border-radius: 10px; background: #f0f7f7; }
+.assessment p { margin: 5px 0; }
+.headline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.badge { padding: 4px 10px; border-radius: 999px; background: #e6edf2; color: #284861; }
+.badge[data-status="ATTENTION"] { background: #f9edda; color: #784b17; }
+.badge[data-status="NO_FLAG_IN_REVIEWED_ITEMS"] { background: #dceee9; color: #165748; }
+.coverage { display: grid; gap: 8px; margin: 10px 0 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.coverage dt { font-size: 13px; color: #486773; }
+.coverage dd { margin: 3px 0 0; }
+.details > summary, .next a { color: #135f5e; font-weight: 650; }
+.details > summary { cursor: pointer; padding: 5px 0; }
+.evidence { padding: 8px 0; border-top: 1px solid #dbe8e9; }
+.next { border-top: 1px solid #dbe8e9; padding-top: 9px; }
+.next h4 { margin: 0; }
+.quiet { padding: 7px 11px; margin-top: 4px; background: #e1efed; color: #135f5e; }
+@media (max-width: 480px) { .coverage { grid-template-columns: 1fr; } }

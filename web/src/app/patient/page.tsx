@@ -67,7 +67,7 @@ export default function PatientPage() {
         }} />}
       {view === "history" && <EntryHistory refreshKey={indicatorRefreshKey} onGenerated={openReport} />}
       {view === "trends" && <TrendPanel refreshKey={indicatorRefreshKey} />}
-      {view === "reports" && <ReportArchive refreshKey={archiveRefreshKey} focusId={reportFocusId} />}
+      {view === "reports" && <ReportArchive refreshKey={archiveRefreshKey} focusId={reportFocusId} onViewTrends={() => selectView("trends")} />}
     </main>
   </div></>;
 }

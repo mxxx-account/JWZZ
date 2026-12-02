@@ -10,19 +10,19 @@ const contextLabels: Record<string, string> = {
   FASTING: "空腹实验室血脂", NON_FASTING: "非空腹实验室血脂",
 };
 
-export function ReportContent({ report }: { report: Report }) {
+export function ReportContent({ report, showRules = true }: { report: Report; showRules?: boolean }) {
   const content = report.content;
   return <div className="report-content">
     <p>{content.message}</p>
     {content.sourceEntryId && <>
       <p className="note">{content.context && content.context !== "UNSPECIFIED" && <>测量条件：{contextLabels[content.context] ?? content.context} · </>}测量时间：{content.measuredAt ? new Date(content.measuredAt).toLocaleString("zh-CN") : "未知"}</p>
       <ul>{content.values?.map(value => <li key={value.code}>{labels[value.code] ?? value.code}：{value.rawValue} {value.rawUnit} → {value.value} {value.unit}</li>)}</ul>
-      <p className="note">规则版本：{report.ruleVersion} · 审核状态：待临床审核</p>
+      {showRules && <><p className="note">规则版本：{report.ruleVersion} · 审核状态：待临床审核</p>
       {content.interpretations?.map(item => <div className="rule-result" key={item.ruleCode}>
         <strong>{item.label}</strong><p>{item.explanation}</p>
         <a href={item.sourceUrl} target="_blank" rel="noreferrer">规则来源：{item.sourceTitle}</a>
       </div>)}
-      {!content.interpretations?.length && <p className="note">这份报告没有适用的已审核规则。没有规则不表示数值安全。</p>}
+      {!content.interpretations?.length && <p className="note">这份报告没有适用的已审核规则。没有规则不表示数值安全。</p>}</>}
     </>}
   </div>;
 }

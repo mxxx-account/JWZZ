@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, type Consultation, type Doctor, type Grant, type Report } from "@/lib/api";
 import { DoctorChooser } from "./doctor-chooser";
-import { ReportContent } from "../report-content";
+import { ReportAssessmentCard } from "./report-assessment-card";
 import { CONSULTATION_QUESTION_LIMIT, ReportAssistant } from "./report-assistant";
 import { ReportKnowledge } from "./report-knowledge";
 import { ConsultationPreparation } from "./consultation-preparation";
@@ -27,7 +27,9 @@ function starterQuestions(category: string | undefined) {
   ];
 }
 
-export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; focusId: number | null }) {
+export function ReportArchive({ refreshKey, focusId, onViewTrends }: {
+  refreshKey: number; focusId: number | null; onViewTrends: () => void;
+}) {
   const router = useRouter();
   const [draftFilters, setDraftFilters] = useState<Filters>({ ...initialFilters, reportId: focusId ? String(focusId) : "" });
   const [filters, setFilters] = useState<Filters>({ ...initialFilters, reportId: focusId ? String(focusId) : "" });
@@ -193,8 +195,8 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
           <div className="report-heading"><h2>{report.content.title ?? `报告 #${report.id}`}</h2><small>#{report.id} · {new Date(report.createdAt).toLocaleString("zh-CN")}</small></div>
           <section className="report-summary-card" aria-label="报告摘要">
             <h3>报告摘要</h3>
-            <ReportContent report={report} />
-            <details className="report-extra-tools" key={report.id}
+            <ReportAssessmentCard key={`assessment-${report.id}`} report={report} onViewTrends={onViewTrends} />
+            <details className="report-extra-tools" key={`tools-${report.id}`}
               onToggle={event => { if (event.currentTarget.open) setOpenedToolsFor(report.id); }}>
               <summary>详细解读与准备工具</summary>
               {openedToolsFor === report.id && <>
@@ -204,7 +206,7 @@ export function ReportArchive({ refreshKey, focusId }: { refreshKey: number; foc
               </>}
             </details>
           </section>
-          <section className="consultation-area" aria-label="咨询医生">
+          <section className={`consultation-area ${styles.consultationTarget}`} id={`consultation-report-${report.id}`} aria-label="咨询医生">
             <h3>咨询医生</h3><p className="note">仅演示异步咨询，不是实时问诊。离线医生可以之后查看。</p>
             <DoctorChooser key={report.id} report={report} doctors={doctors} selectedId={selectedDoctorId} busy={busy} onSelect={setSelectedDoctorId} />
             <div className="consultation-prompts" role="group" aria-label="建议提问">

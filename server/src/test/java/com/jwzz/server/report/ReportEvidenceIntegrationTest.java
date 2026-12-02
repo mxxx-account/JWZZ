@@ -25,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -35,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "JWZZ_IT_DB_URL", matches = ".+")
 @SpringBootTest(properties = {"app.redis.enabled=false", "demo.doctor.email=", "demo.doctor.password="})
 @AutoConfigureMockMvc
+@ActiveProfiles("dev")
 @Transactional
 class ReportEvidenceIntegrationTest {
     private static final LocalDateTime ANCHOR = LocalDateTime.of(2026, 1, 5, 9, 0);
@@ -43,6 +45,7 @@ class ReportEvidenceIntegrationTest {
     private static final String PASSWORD = "SyntheticAgentDemo123!";
     private static final String EVIDENCE = "/api/reports/{reportId}/assistant/evidence";
     private static final String KNOWLEDGE = "/api/reports/{reportId}/assistant/knowledge";
+    private static final String SUMMARY = "/api/reports/{reportId}/summary";
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
@@ -243,6 +246,96 @@ class ReportEvidenceIntegrationTest {
             .andExpect(jsonPath("$.current.context").value("UNSPECIFIED"))
             .andExpect(jsonPath("$.status").value("NO_COMPARABLE_HISTORY"))
             .andExpect(jsonPath("$.previous").doesNotExist());
+    }
+
+    @Test
+    void assessmentSeparatesTheThreeStatesAndDoesNotExposeDataAcrossAccounts() throws Exception {
+        long attention = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, "HOME", "142", "82")).id();
+        long noFlag = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, "HOME", "115", "76")).id();
+        long noSetting = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, null, "142", "82")).id();
+        mvc.perform(get(SUMMARY, attention).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.status").value("ATTENTION"))
+            .andExpect(jsonPath("$.draftPreview").value(true))
+            .andExpect(jsonPath("$.coverage.length()").value(2))
+            .andExpect(jsonPath("$.coverage[0].assessed").value(true))
+            .andExpect(jsonPath("$.coverage[1].assessed").value(true))
+            .andExpect(jsonPath("$.evidence[0].ruleCode").value("BP_CATEGORY"))
+            .andExpect(jsonPath("$.evidence[0].sourceUrl").isNotEmpty());
+        mvc.perform(get(SUMMARY, noFlag).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("NO_FLAG_IN_REVIEWED_ITEMS"));
+        mvc.perform(get(SUMMARY, noSetting).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("INSUFFICIENT"))
+            .andExpect(jsonPath("$.reason").value("MISSING_MEASUREMENT_CONTEXT"))
+            .andExpect(jsonPath("$.evidence").isEmpty());
+        var doctor = syntheticUser("DOCTOR");
+        reports.grant(attention, doctor.id());
+        mvc.perform(get(SUMMARY, attention).session(login(doctor.email()))).andExpect(status().isForbidden());
+        mvc.perform(get(SUMMARY, attention).session(login(syntheticUser("USER").email()))).andExpect(status().isNotFound());
+        mvc.perform(get(SUMMARY, attention)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void summaryMarksPartialCoverageAndIncompatibleConditions() throws Exception {
+        var ldl = new IndicatorService.ValueInput(new BigDecimal("2.5"), "mmol/L");
+        var tg = new IndicatorService.ValueInput(new BigDecimal("1.0"), "mmol/L");
+        long ldlOnly = generation.generate(owner.id(), save(owner.id(), "LIPID", ANCHOR, "FASTING",
+            Map.of("ldl_cholesterol", ldl))).id();
+        long partial = generation.generate(owner.id(), save(owner.id(), "LIPID", ANCHOR, "FASTING",
+            Map.of("ldl_cholesterol", ldl, "triglycerides", tg))).id();
+        var elevatedTg = new IndicatorService.ValueInput(new BigDecimal("3.0"), "mmol/L");
+        long partialAttention = generation.generate(owner.id(), save(owner.id(), "LIPID", ANCHOR, "FASTING",
+            Map.of("ldl_cholesterol", ldl, "triglycerides", elevatedTg))).id();
+        var glucose = new IndicatorService.ValueInput(new BigDecimal("6.8"), "mmol/L");
+        long capillary = generation.generate(owner.id(), save(owner.id(), "GLUCOSE", ANCHOR, "CAPILLARY",
+            Map.of("blood_glucose", glucose))).id();
+        long lab = generation.generate(owner.id(), save(owner.id(), "GLUCOSE", ANCHOR, "FASTING_PLASMA",
+            Map.of("blood_glucose", glucose))).id();
+        mvc.perform(get(SUMMARY, ldlOnly).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("INSUFFICIENT"))
+            .andExpect(jsonPath("$.coverage[0].code").value("ldl_cholesterol"))
+            .andExpect(jsonPath("$.coverage[0].reason").value("NO_RULE_FOR_ITEM"));
+        mvc.perform(get(SUMMARY, partial).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("INSUFFICIENT"))
+            .andExpect(jsonPath("$.evidence[0].itemCodes[0]").value("triglycerides"));
+        var attentionResult = mvc.perform(get(SUMMARY, partialAttention).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ATTENTION"))
+            .andReturn().getResponse().getContentAsByteArray();
+        var flags = new java.util.HashMap<String, Boolean>();
+        mapper.readTree(attentionResult).path("coverage").forEach(item ->
+            flags.put(item.path("code").textValue(), item.path("assessed").booleanValue()));
+        assertEquals(Map.of("ldl_cholesterol", false, "triglycerides", true), flags);
+        mvc.perform(get(SUMMARY, capillary).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.reason").value("UNSUPPORTED_MEASUREMENT_CONTEXT"));
+        mvc.perform(get(SUMMARY, lab).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ATTENTION"));
+    }
+
+    @Test
+    void oldSnapshotsAreReadUnchangedAndDraftRulesDoNotCrossIntoProd() throws Exception {
+        var saved = generation.generate(owner.id(), bloodPressure(owner.id(), ANCHOR, "HOME", "115", "76"));
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(saved.content());
+        var rule = (com.fasterxml.jackson.databind.node.ObjectNode) json.path("interpretations").get(0);
+        rule.remove("finding");
+        var legacy = reports.saveGenerated(owner.id(), UUID.randomUUID().toString(),
+            saved.ruleVersion(), mapper.writeValueAsString(json));
+        mvc.perform(get(SUMMARY, legacy.id()).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("NO_FLAG_IN_REVIEWED_ITEMS"));
+        assertEquals(legacy.content(), reports.findById(legacy.id()).orElseThrow().content());
+
+        rule.put("label", "未知规则文本");
+        var unknown = reports.saveGenerated(owner.id(), UUID.randomUUID().toString(),
+            saved.ruleVersion(), mapper.writeValueAsString(json));
+        mvc.perform(get(SUMMARY, unknown.id()).session(ownerSession)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("INSUFFICIENT"))
+            .andExpect(jsonPath("$.reason").value("NO_RECOGNIZED_FINDING"));
+
+        var profile = new org.springframework.mock.env.MockEnvironment();
+        profile.setActiveProfiles("prod", "dev");
+        var production = new ReportAssessmentSummary(mapper, profile).summarize(saved);
+        assertEquals(ReportAssessmentSummary.Reason.NO_ACTIVE_RULES, production.reason());
+        assertEquals(false, production.draftPreview());
+        assertEquals(java.util.List.of(), production.evidence());
     }
 
     @Test
