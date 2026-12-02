@@ -32,10 +32,11 @@ public class ReportGenerationService {
     private final DraftRuleEngine rules;
     private final Environment environment;
     private final ObjectMapper mapper;
+    private final ReportAiAnalysis analysis;
     public ReportGenerationService(IndicatorStore indicators, ReportStore reports, DraftRuleEngine rules,
-                                   Environment environment, ObjectMapper mapper) {
+                                   Environment environment, ObjectMapper mapper, ReportAiAnalysis analysis) {
         this.indicators = indicators; this.reports = reports; this.rules = rules;
-        this.environment = environment; this.mapper = mapper;
+        this.environment = environment; this.mapper = mapper; this.analysis = analysis;
     }
 
     // Under MySQL's default REPEATABLE READ, a retry can hit the unique key but
@@ -75,7 +76,9 @@ public class ReportGenerationService {
             first.ageYears(), first.pregnant(), "AWAITING_CLINICAL_REVIEW", version,
             values, dev ? rules.evaluate(prepared) : List.of());
         try {
-            return reports.saveGenerated(userId, entryId, version, mapper.writeValueAsString(snapshot));
+            var saved = reports.saveGeneratedOnce(userId, entryId, version, mapper.writeValueAsString(snapshot));
+            if (saved.created()) analysis.enqueue(saved.report(), snapshot);
+            return saved.report();
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Could not serialize report snapshot", exception);
         }

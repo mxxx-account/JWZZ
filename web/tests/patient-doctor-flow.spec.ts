@@ -1,5 +1,11 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { expectChatPanelsScrollable } from "./chat-layout";
+
+async function continueWithoutAi(page: Page) {
+  const decline = page.getByRole("button", { name: "仅生成报告" });
+  await expect(decline.or(page.locator(".archive-detail")).first()).toBeVisible();
+  if (await decline.isVisible()) await decline.click();
+}
 
 test("患者录入、生成报告并一次发送，医生接单回复，可停止单次共享", async ({ page, browser }) => {
   test.setTimeout(120_000);
@@ -31,6 +37,7 @@ test("患者录入、生成报告并一次发送，医生接单回复，可停�
   await page.getByRole("button", { name: "保存记录" }).click();
   await expect(page.getByRole("heading", { name: "指标已保存" })).toBeVisible();
   await page.getByRole("button", { name: "生成报告", exact: true }).click();
+  await continueWithoutAi(page);
   await expect(page.locator(".archive-row")).toHaveCount(1);
 
   const report = page.locator(".archive-detail");
@@ -210,6 +217,7 @@ test("医生首页已打开时，新待咨询报告自动出现", async ({ page,
     await page.getByRole("button", { name: "保存记录" }).click();
     await page.getByRole("button", { name: /最近录入/ }).click();
     await page.getByRole("button", { name: "生成／查看这次的报告" }).first().click();
+    await continueWithoutAi(page);
     const report = page.locator(".archive-detail");
     await expect(report).toBeVisible();
     const reportId = (await report.locator(".report-heading small").textContent())?.match(/#(\d+)/)?.[1];

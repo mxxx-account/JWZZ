@@ -8,6 +8,7 @@ import { IndicatorPanel, type SavedDetails } from "./indicator-panel";
 import { EntryHistory } from "./entry-history";
 import { TrendPanel } from "./trend-panel";
 import { ReportArchive } from "./report-archive";
+import { ReportAiSettings, useReportAiConsent } from "./report-ai";
 
 type View = "entry" | "history" | "trends" | "reports";
 const views: { id: View; label: string; description: string }[] = [
@@ -19,6 +20,7 @@ const views: { id: View; label: string; description: string }[] = [
 
 export default function PatientPage() {
   const router = useRouter();
+  const reportAi = useReportAiConsent();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [view, setView] = useState<View>("entry");
   const [indicatorRefreshKey, setIndicatorRefreshKey] = useState(0);
@@ -50,7 +52,8 @@ export default function PatientPage() {
     selectView("reports");
   }
 
-  return <><AppNav role="USER" active="home" /><div className={`patient-layout${view === "entry" ? " patient-layout-entry" : ""}`}>
+  return <ReportAiSettings.Provider value={reportAi.revision}>
+    <AppNav role="USER" active="home" /><div className={`patient-layout${view === "entry" ? " patient-layout-entry" : ""}`}>
     <aside className="patient-sidebar" aria-label="用户工作区">
       <div className="patient-sidebar-title"><span>工作区</span><strong>体检指标管理</strong></div>
       <div className="patient-side-links">{views.map(item => <button key={item.id} type="button" className={view === item.id ? "active" : ""} aria-current={view === item.id ? "page" : undefined} onClick={() => { if (item.id === "reports") setReportFocusId(null); selectView(item.id); }}><strong>{item.label}</strong><small>{item.description}</small></button>)}</div>
@@ -60,14 +63,18 @@ export default function PatientPage() {
       {view === "entry"
         ? <p className="eyebrow patient-entry-account">已登录：{user?.name || user?.email || "加载中…"}</p>
         : <div className="patient-welcome"><div><p className="eyebrow">已登录：{user?.name || user?.email || "加载中…"} · {user?.email}</p><h1>指标与报告首页</h1></div><p>从左侧选择要处理的事项。报告会保留在“我的报告与咨询”，无需翻过长长的首页。</p></div>}
-      {view === "entry" && <IndicatorPanel rememberedDetails={rememberedDetails} onGenerated={openReport}
+      {reportAi.consentDialog}
+      {view === "entry" && <IndicatorPanel rememberedDetails={rememberedDetails} onGenerated={openReport} beforeGenerate={reportAi.beforeGenerate}
         onSaved={details => {
           if (details) setRememberedDetails(details);
           setIndicatorRefreshKey(value => value + 1);
         }} />}
-      {view === "history" && <EntryHistory refreshKey={indicatorRefreshKey} onGenerated={openReport} />}
+      {view === "history" && <EntryHistory refreshKey={indicatorRefreshKey} onGenerated={openReport} beforeGenerate={reportAi.beforeGenerate} />}
       {view === "trends" && <TrendPanel refreshKey={indicatorRefreshKey} />}
-      {view === "reports" && <ReportArchive refreshKey={archiveRefreshKey} focusId={reportFocusId} onViewTrends={() => selectView("trends")} />}
+      {view === "reports" && <>
+        <button type="button" className="secondary" onClick={() => void reportAi.open()}>AI 解读设置</button>
+        <ReportArchive refreshKey={archiveRefreshKey} focusId={reportFocusId} onViewTrends={() => selectView("trends")} />
+      </>}
     </main>
-  </div></>;
+  </div></ReportAiSettings.Provider>;
 }

@@ -1,0 +1,19 @@
+.dialog {
+  max-width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 24px;
+  border: 1px solid #c9dce1;
+  border-radius: 16px;
+  color: #193749;
+  background: #fff;
+}
+.dialog::backdrop { background: rgb(12 38 52 / 55%); }
+.dialog h2 { margin-top: 0; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.actions .quiet { color: #175553; background: #e7f2f0; }
+.readout { margin: 6px 0; }
+.readout strong { color: #145c5f; }
+.readout p { margin: 5px 0; }
+.readout small { color: #496674; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
+.links .link { padding: 2px 0; color: #176164; background: transparent; font-size: 0.85rem; text-decoration: underline; }

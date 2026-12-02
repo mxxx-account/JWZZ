@@ -39,17 +39,20 @@ if ($ChildProbe) {
             Assert-Test (-not $env:JWZZ_AI_API_KEY -and -not $env:JWZZ_AGENT_SHARED_TOKEN -and
                 -not $env:DB_PASSWORD -and -not $env:DEMO_DOCTOR_PASSWORD) 'web receives no app credentials'
             Assert-Test ($env:NEXT_PUBLIC_API_BASE_URL -eq 'http://localhost:8080') 'web API URL'
+            Assert-Test (-not $env:JWZZ_REPORT_AI_ENABLED) 'browser service does not receive the report AI feature flag'
         }
         'Java' {
             Assert-Test (-not $env:JWZZ_AI_API_KEY) 'Java receives no provider key'
             Assert-Test ($env:DB_PASSWORD -eq 'SyntheticDatabaseOnly') 'Java receives database configuration'
             Assert-Test ($env:JWZZ_AGENT_SHARED_TOKEN -eq 'SyntheticTokenOnly') 'Java receives shared token'
             Assert-Test ($env:JWZZ_AGENT_MODEL_ENABLED -eq 'true') 'Java model enabled'
+            Assert-Test ($env:JWZZ_REPORT_AI_ENABLED -eq 'true') 'report AI worker enabled'
         }
         'Python' {
             Assert-Test (-not $env:DB_PASSWORD -and -not $env:DEMO_DOCTOR_PASSWORD) 'Python receives no database credentials'
             Assert-Test ($env:JWZZ_AI_API_KEY -eq 'SyntheticUpdatedKeyOnly') 'Python receives provider key'
             Assert-Test ($env:JWZZ_AGENT_SHARED_TOKEN -eq 'SyntheticTokenOnly') 'Python receives same shared token'
+            Assert-Test ($env:JWZZ_REPORT_AI_ENABLED -eq 'true') 'report AI gateway route enabled'
         }
     }
     Write-Output 'CHILD_ENVIRONMENT_OK'
@@ -126,6 +129,7 @@ try {
     $env:DB_PASSWORD = 'ParentDatabaseSentinel'
     $env:JWZZ_AI_API_KEY = 'ParentApiKeySentinel'
     $env:JWZZ_AGENT_SHARED_TOKEN = 'ParentTokenSentinel'
+    $env:JWZZ_REPORT_AI_ENABLED = 'true'
     $env:UNRELATED_API_KEY = 'ParentUnrelatedKeySentinel'
     $snapshot = [System.Environment]::GetEnvironmentVariables('Process')
     $database = Get-JwzzDatabaseEnvironment (Join-Path $PSScriptRoot 'tests/launcher_database_fixture.ps1')
@@ -137,7 +141,7 @@ try {
     Pass 'Database configuration is captured without changing the parent environment'
     $template = Get-JwzzChildEnvironment -Service Java -Database $database
     Assert-Test ($template.JWZZ_AGENT_MODEL_ENABLED -eq 'false' -and -not $template.JWZZ_AGENT_SHARED_TOKEN -and
-        -not $template.JWZZ_AI_API_KEY) 'template mode isolation'
+        -not $template.JWZZ_AI_API_KEY -and $template.JWZZ_REPORT_AI_ENABLED -eq 'false') 'template mode isolation'
     Pass 'Template-only Java disables AI and removes inherited AI secrets'
 
     $pwsh = (Get-Process -Id $PID).Path

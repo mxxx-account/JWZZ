@@ -131,6 +131,7 @@ function Get-JwzzChildEnvironment {
             foreach ($name in $Database.Keys) { $values[$name] = $Database[$name] }
             $values.SPRING_PROFILES_ACTIVE = 'dev'
             $values.JWZZ_AGENT_MODEL_ENABLED = if ($null -ne $Credentials) { 'true' } else { 'false' }
+            $values.JWZZ_REPORT_AI_ENABLED = $values.JWZZ_AGENT_MODEL_ENABLED
             $values.JWZZ_AGENT_URL = 'http://127.0.0.1:8091/v1/report-draft'
             $values.JWZZ_AGENT_TIMEOUT_MS = '7000'
             if ($null -ne $Credentials) {
@@ -145,6 +146,7 @@ function Get-JwzzChildEnvironment {
             $values.JWZZ_AI_MODEL = $Settings.AiModel
             $values.JWZZ_AI_TIMEOUT_SECONDS = [string]$Settings.AiTimeoutSeconds
             $values.JWZZ_AI_ALLOW_LOCAL_PROVIDER = 'false'
+            $values.JWZZ_REPORT_AI_ENABLED = 'true'
             $values.JWZZ_AI_PORT = '8091'
         }
     }

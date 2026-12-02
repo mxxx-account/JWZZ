@@ -29,10 +29,11 @@ function localDateTime() {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated }: {
+export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated, beforeGenerate }: {
   rememberedDetails: SavedDetails | null;
   onSaved: (details: SavedDetails | null) => void;
   onGenerated: (reportId: number) => void;
+  beforeGenerate: (ageYears: number, signal?: AbortSignal) => Promise<boolean>;
 }) {
   const [category, setCategory] = useState<Category>("BP");
   const [context, setContext] = useState("");
@@ -144,6 +145,7 @@ export function IndicatorPanel({ rememberedDetails, onSaved, onGenerated }: {
     pending.current = controller;
     setBusy("report"); setError("");
     try {
+      if (!await beforeGenerate(Number(details.age), controller.signal)) return;
       const report = await api<Report>("/api/reports", "POST", { entryId: result.entryId }, controller.signal);
       if (!controller.signal.aborted) onGenerated(report.id);
     } catch (error) {

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, type Report } from "@/lib/api";
 import { ReportContent } from "../report-content";
+import { ReportAiReadout } from "./report-ai";
 import styles from "./report-assessment-card.module.css";
 
 const reasons = {
@@ -75,7 +76,7 @@ export function ReportAssessmentCard({ report, onViewTrends }: { report: Report;
           {summary.draftPreview && <span className="note">研发演示 · 规则待临床审核</span>}
         </div>
         {summary.reason && <p>{reasons[summary.reason]}</p>}
-        <p className="note">{outcome.context}</p>
+        <ReportAiReadout reportId={report.id} fallback={<p className="note">{outcome.context}</p>} />
         {summary.coverage.length > 0 && <dl className={styles.coverage}>
           <div><dt>已检查的记录</dt><dd>{assessed.length ? nameList(assessed) : "无"}</dd></div>
           <div><dt>未评估的记录</dt><dd>{unassessed.length ? nameList(unassessed) : "无（仅限本报告已填项目）"}</dd></div>

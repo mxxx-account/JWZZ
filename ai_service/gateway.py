@@ -1,4 +1,4 @@
-"""Loopback-only HTTP gateway; no database, report IDs, or outbound measurements."""
+"""Loopback HTTP gateway; only the opt-in report-analysis route accepts whitelisted measurements."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from . import report_analysis
 
 
 TOPICS = frozenset(("CURRENT_REVIEW", "MEASUREMENT_DETAILS", "COMPARE_RECORDS", "FOLLOW_UP"))
@@ -174,6 +175,7 @@ class ChatCompletionsProvider:
         self.api_key = api_key
         self.timeout = timeout
         self.is_deepseek = host == "api.deepseek.com"
+        self.supports_report_analysis = (self.is_deepseek and url.scheme == "https" and port in (None, 443)) or local_http
         # Do not proxy a local fake provider through any ambient proxy environment.
         self.opener = build_opener(ProxyHandler({}), _NoRedirect()) if local_http else build_opener(_NoRedirect())
 
@@ -182,6 +184,12 @@ class ChatCompletionsProvider:
 
     def choose_tools(self, focus: str) -> dict[str, object]:
         return self._choose(TOOLS_PROMPT, {"focus": focus}, lambda data: validate_tools(data, focus))
+
+    def analyze(self, panel: dict[str, object]) -> dict[str, object]:
+        if not self.supports_report_analysis:
+            raise ProviderError()
+        result = self._choose(report_analysis.PROMPT, panel, lambda data: report_analysis.validate_plan(data, panel))
+        return {**result, "model": self.model}
 
     def _choose(self, prompt: str, context: dict[str, object],
                 validate: Callable[[object], dict[str, object]]) -> dict[str, object]:
@@ -227,11 +235,13 @@ class ChatCompletionsProvider:
 class GatewayServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, token: str, provider: ChatCompletionsProvider, workers: int = 4):
+    def __init__(self, port: int, token: str, provider: ChatCompletionsProvider, workers: int = 4,
+                 report_analysis_enabled: bool = False):
         if not _visible_token(token, 512):
             raise ValueError("set JWZZ_AGENT_SHARED_TOKEN")
         self.token = "Bearer " + token
         self.provider = provider
+        self.report_analysis_enabled = report_analysis_enabled
         self.provider_slots = BoundedSemaphore(workers)
         # Keep a few slots available to reject excess calls cleanly and serve health.
         self._slots = BoundedSemaphore(workers + 4)
@@ -292,7 +302,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path not in ("/v1/report-draft", "/v1/report-tools"):
+        if (self.path not in ("/v1/report-draft", "/v1/report-tools", "/v1/report-analysis")
+                or self.path == "/v1/report-analysis" and not self.server.report_analysis_enabled):
             self._json(404, {"error": "not_found"})
             return
         authorization = self.headers.get_all("Authorization") or []
@@ -320,10 +331,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if self.path == "/v1/report-tools":
                 focus = parse_tool_focus(data)
                 choose = lambda: self.server.provider.choose_tools(focus)
+            elif self.path == "/v1/report-analysis":
+                panel = report_analysis.parse_input(data)
+                choose = lambda: self.server.provider.analyze(panel)
             else:
                 draft = DraftInput.parse(data)
                 choose = lambda: self.server.provider.choose(draft)
-        except (ContractError, OSError):
+        except (ValueError, OSError):
             self._json(400, {"error": "invalid_input"})
             return
         if not self.server.provider_slots.acquire(blocking=False):
@@ -359,7 +373,8 @@ def main() -> int:
             timeout,
             os.environ.get("JWZZ_AI_ALLOW_LOCAL_PROVIDER", "").lower() == "true",
         )
-        server = GatewayServer(port, os.environ.get("JWZZ_AGENT_SHARED_TOKEN", ""), provider)
+        server = GatewayServer(port, os.environ.get("JWZZ_AGENT_SHARED_TOKEN", ""), provider,
+                               report_analysis_enabled=os.environ.get("JWZZ_REPORT_AI_ENABLED", "").lower() == "true")
     except ValueError as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return 2

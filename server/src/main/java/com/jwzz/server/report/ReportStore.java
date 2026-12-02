@@ -45,13 +45,21 @@ public class ReportStore {
     }
 
     public Report saveGenerated(long userId, String entryId, String ruleVersion, String content) {
+        return saveGeneratedOnce(userId, entryId, ruleVersion, content).report();
+    }
+
+    record SavedReport(Report report, boolean created) {}
+
+    SavedReport saveGeneratedOnce(long userId, String entryId, String ruleVersion, String content) {
+        boolean created = true;
         try {
             jdbc.update("INSERT INTO assessment_report (user_id, idempotency_key, rule_set_version, report_json) VALUES (?, ?, ?, ?)",
                 userId, entryId, ruleVersion, content);
         } catch (DuplicateKeyException ignored) {
             // The unique (user_id, idempotency_key) index wins concurrent retries.
+            created = false;
         }
-        return findByUserKey(userId, entryId).orElseThrow();
+        return new SavedReport(findByUserKey(userId, entryId).orElseThrow(), created);
     }
 
     public List<Report> ownedBy(long userId) {

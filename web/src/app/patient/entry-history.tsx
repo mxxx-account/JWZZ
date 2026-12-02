@@ -13,7 +13,9 @@ const contextLabels: Record<string, string> = {
   FASTING: "空腹实验室血脂", NON_FASTING: "非空腹实验室血脂",
 };
 
-export function EntryHistory({ refreshKey, onGenerated }: { refreshKey: number; onGenerated: (reportId: number) => void }) {
+export function EntryHistory({ refreshKey, onGenerated, beforeGenerate }: {
+  refreshKey: number; onGenerated: (reportId: number) => void; beforeGenerate: (ageYears: number) => Promise<boolean>;
+}) {
   const [entries, setEntries] = useState<StoredIndicator[][]>([]);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
@@ -25,9 +27,10 @@ export function EntryHistory({ refreshKey, onGenerated }: { refreshKey: number; 
     }).catch(() => setMessage("无法加载指标历史。"));
   }, [refreshKey]);
 
-  async function generate(entryId: string) {
+  async function generate(entryId: string, ageYears: number) {
     setBusy(entryId); setMessage("");
     try {
+      if (!await beforeGenerate(ageYears)) return;
       const report = await api<Report>("/api/reports", "POST", { entryId });
       onGenerated(report.id);
       setMessage(`报告 #${report.id} 已生成；重复点击会返回同一份报告。`);
@@ -43,7 +46,7 @@ export function EntryHistory({ refreshKey, onGenerated }: { refreshKey: number; 
     <div className="entry-list">{entries.map(rows => <article key={rows[0].entryId}>
       <div className="report-heading"><h3>{new Date(rows[0].measuredAt).toLocaleString("zh-CN")}</h3><small>{contextLabels[rows[0].context] ?? rows[0].context}</small></div>
       <p>{rows.map(row => `${labels[row.code] ?? row.code} ${row.rawValue} ${row.rawUnit}`).join(" · ")}</p>
-      <button disabled={busy !== ""} onClick={() => generate(rows[0].entryId)}>{busy === rows[0].entryId ? "生成中…" : "生成／查看这次的报告"}</button>
+      <button disabled={busy !== ""} onClick={() => generate(rows[0].entryId, rows[0].ageYears)}>{busy === rows[0].entryId ? "生成中…" : "生成／查看这次的报告"}</button>
     </article>)}</div>
   </section>;
 }

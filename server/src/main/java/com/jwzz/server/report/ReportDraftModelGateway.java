@@ -73,6 +73,11 @@ class ReportDraftModelGateway {
             .flatMap(json -> ReportToolAgent.parsePlan(json, focus));
     }
 
+    Optional<ReportAiPlan.Plan> analyze(ReportAiPlan.Input input) {
+        URI target = endpoint == null ? null : endpoint.resolve("/v1/report-analysis");
+        return requestJson(target, input).flatMap(json -> ReportAiPlan.read(json, input));
+    }
+
     private Optional<JsonNode> requestJson(URI target, Object input) {
         if (target == null || !sharedToken.matches("[A-Za-z0-9._~+/=-]{1,256}") || !slots.tryAcquire())
             return Optional.empty();

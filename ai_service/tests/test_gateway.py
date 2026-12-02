@@ -128,6 +128,28 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(self.call(self.request, mime="text/plain")[0], 415)
         self.assertEqual(self.upstream.calls, [])
 
+    def test_report_analysis_requires_separate_enablement_and_only_sends_allowed_readings(self):
+        panel = {"category": "LIPID", "context": "FASTING", "ruleStatus": "ATTENTION", "readings": [
+            {"code": "triglycerides", "value": "3.125", "unit": "mmol/L", "assessed": True},
+            {"code": "ldl_cholesterol", "value": "2.3", "unit": "mmol/L", "assessed": False},
+        ]}
+        path = "/v1/report-analysis"
+        self.assertEqual(self.call(panel, path=path)[0], 404)
+        self.gateway.report_analysis_enabled = True
+        self.assertEqual(self.call(panel, path=path, token=None)[0], 401)
+        self.assertEqual(self.call({**panel, "email": "demo@example.invalid"}, path=path)[0], 400)
+        self.assertEqual(self.call({**panel, "readings": [{**panel["readings"][0], "value": "2; other text"}]}, path=path)[0], 400)
+        self.assertEqual(self.upstream.calls, [])
+        self.upstream.answer('{"highlights":["triglycerides"],"next":"VERIFY_READING"}')
+        status, _, result = self.call(panel, path=path)
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"highlights": ["triglycerides"], "next": "VERIFY_READING", "model": "fake-chat"})
+        self.assertEqual(json.loads(self.upstream.calls[0][2]["messages"][1]["content"]), panel)
+        for invalid in ['{"highlights":["hba1c"],"next":"VERIFY_READING"}',
+                        '{"highlights":["triglycerides"],"next":"VERIFY_READING","text":"unsafe"}']:
+            self.upstream.answer(invalid)
+            self.assertEqual(self.call(panel, path=path)[0], 502)
+
     def test_unexpected_upstream_output_fails_closed(self):
         for content, finish in [
             (" ", "stop"),
